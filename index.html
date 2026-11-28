@@ -8,31 +8,19 @@
 <meta name="apple-mobile-web-app-title" content="Lectern">
 <title>Lectern</title>
 <script>
-/* Speed boost: ask the browser to allow several processor cores for the natural voice.
-   Needs the small helper file coi-sw.js next to this page. Turn it off in Voice settings,
-   or open this page with ?nothreads on the end of the address. */
+/* Cleanup: removes the old multi-core helper if an earlier version installed it. */
 (function(){
   try{
-    var ls = window.localStorage, ss = window.sessionStorage;
-    if(/[?&]nothreads/.test(location.search)) ls.setItem('lectern:threads', 'off');
-    var off = ls.getItem('lectern:threads') === 'off';
-    if(!('serviceWorker' in navigator) || !window.isSecureContext) return;
-    if(off){
-      navigator.serviceWorker.getRegistrations().then(function(rs){
-        var had = rs.length > 0;
-        return Promise.all(rs.map(function(r){ return r.unregister(); })).then(function(){
-          if(had && navigator.serviceWorker.controller) location.reload();
-        });
-      }).catch(function(){});
-      return;
-    }
-    if(window.crossOriginIsolated) return;                 // already allowed
-    if(ss.getItem('lectern:coi-tried')) return;            // never reload more than once
-    navigator.serviceWorker.register(new URL('coi-sw.js', location.href).href).then(function(reg){
-      if(navigator.serviceWorker.controller) return;       // helper is active but the page still isn't isolated
-      function once(){ ss.setItem('lectern:coi-tried', '1'); location.reload(); }
-      navigator.serviceWorker.addEventListener('controllerchange', once);
-      if(reg.active) once();
+    if(!('serviceWorker' in navigator)) return;
+    navigator.serviceWorker.getRegistrations().then(function(rs){
+      if(!rs.length) return;
+      return Promise.all(rs.map(function(r){ return r.unregister(); })).then(function(){
+        var ss = window.sessionStorage;
+        if(navigator.serviceWorker.controller && !ss.getItem('lectern:sw-cleaned')){
+          ss.setItem('lectern:sw-cleaned', '1');
+          location.reload();
+        }
+      });
     }).catch(function(){});
   }catch(e){}
 })();
@@ -189,7 +177,7 @@ progress{width:100%; height:.6rem; accent-color:var(--accent)}
       <button class="btn primary" id="heroBtn" type="button">Choose a PDF</button>
       <button class="btn" id="heroVoice" type="button">Voice settings</button>
     </div>
-    <p class="hint">Pick System default for instant reading, or the natural voice, which downloads once (about 90 MB, use Wi-Fi) and then works offline.</p>
+    <p class="hint">Pick System default for instant reading, or one of the fast natural voices, which load in a few seconds and keep playing when you leave Safari.</p>
     <div class="sample" aria-hidden="true">
       <span class="done">The Lord is my shepherd; I shall not want.</span>
       <span class="on">He maketh me to lie down in green pastures: he leadeth me beside the still waters.</span>
@@ -261,7 +249,8 @@ progress{width:100%; height:.6rem; accent-color:var(--accent)}
       <label for="srcSel">Voice</label>
       <select id="srcSel">
         <option value="system">System default (your phone&rsquo;s own voice)</option>
-        <option value="kokoro">Natural voice (downloads once)</option>
+        <option value="fast">Fast natural voices (10 to choose from)</option>
+        <option value="kokoro">Kokoro natural voice (slow on some phones)</option>
         <option value="phone">Pick a specific phone voice</option>
       </select>
       <small id="srcHelp"></small>
@@ -283,11 +272,6 @@ progress{width:100%; height:.6rem; accent-color:var(--accent)}
       <input type="range" id="aheadRange" min="2" max="30" step="1" value="10">
       <small>The natural voice prepares upcoming sentences while you listen. Raise this on a slow phone so it has a bigger head start.</small>
     </div>
-
-    <label class="toggle" id="threadsRow" hidden>
-      <input type="checkbox" id="threadsChk">
-      <span><b>Use more of the phone&rsquo;s processor</b><small id="threadsNote"></small><small>Changing this reloads the page, so you will need to open your PDF again. Your place is saved.</small></span>
-    </label>
 
     <label class="toggle" id="gpuRow" hidden>
       <input type="checkbox" id="gpuChk">
@@ -364,11 +348,11 @@ async function handle(m){
     try{
       try{
         await load(m.device, m.dtype);
-        post({ type:'ready', device:m.device, iso:!!self.crossOriginIsolated, cores:(self.navigator && self.navigator.hardwareConcurrency) || 0 });
+        post({ type:'ready', device:m.device });
       }catch(err){
         if(m.device === 'webgpu'){
           await load('wasm', 'q8');
-          post({ type:'ready', device:'wasm', iso:!!self.crossOriginIsolated, cores:(self.navigator && self.navigator.hardwareConcurrency) || 0 });
+          post({ type:'ready', device:'wasm' });
         } else { throw err; }
       }
     }catch(err){
@@ -382,6 +366,75 @@ async function handle(m){
       post({ type:'audio', id:m.id, audio:copy, sr:out.sampling_rate || 24000 }, [copy.buffer]);
     }catch(err){
       post({ type:'genError', id:m.id, msg:String((err && err.message) || err) });
+    }
+  }
+}
+</script>
+
+<!-- Fast natural voices (mesm-tts). Runs in a background thread. -->
+<script type="text/plain" id="workerFastSrc">
+var HF = "https://huggingface.co/mesmertech/mesm-tts/resolve/main/";
+var ENGINE = "https://mesmer.tools/paradee/";
+var tts = null, cancelUpTo = 0, chain = Promise.resolve();
+function post(m, t){ self.postMessage(m, t || []); }
+
+async function joinFor(id){
+  try{
+    var r = await fetch(HF + "voices.json");
+    if(!r.ok) return null;
+    var j = await r.json(), list = [];
+    var src = Array.isArray(j) ? j : (j && j.voices ? j.voices : j);
+    if(Array.isArray(src)) list = src;
+    else if(src && typeof src === "object") list = Object.keys(src).map(function(k){ return Object.assign({ id:k }, src[k]); });
+    for(var i=0;i<list.length;i++){
+      var e = list[i] || {};
+      var key = String(e.id || e.name || e.voice || "").toLowerCase();
+      if(key === id) return e.join || e.joins || null;
+    }
+  }catch(err){}
+  return null;
+}
+
+async function load(id){
+  if(id === "heart"){
+    var mod = await import(ENGINE + "v2/paradee.mjs");
+    tts = await mod.loadParadee({ model: "v2f_lite" });
+  } else {
+    var pv = await import(ENGINE + "pv/pv.mjs");
+    var join = (await joinFor(id)) || { gapScale: 0.496, leadKeepS: 0.02 };
+    tts = await pv.loadParadee({
+      model: HF + "web/voices/" + id + ".pdn",
+      base: ENGINE + "v2/",
+      wasm: ENGINE + "pv/engine/" + (pv.relaxedSimdSupported() ? "pdn_r" : "pdn") + ".wasm",
+      join: join,
+      espeakUrl: ENGINE + "espeak.mjs"
+    });
+  }
+}
+
+self.onmessage = function(e){
+  var m = e.data;
+  if(m.type === "cancel"){ cancelUpTo = Math.max(cancelUpTo, m.upTo); return; }
+  chain = chain.then(function(){ return handle(m); }).catch(function(){});
+};
+
+async function handle(m){
+  if(m.type === "init"){
+    try{
+      await load(m.voice || "heart");
+      post({ type:"ready", device:"wasm" });
+    }catch(err){
+      post({ type:"error", msg:String((err && err.message) || err) });
+    }
+  } else if(m.type === "gen"){
+    if(m.id <= cancelUpTo){ post({ type:"skipped", id:m.id }); return; }
+    try{
+      var out = await tts.synth(m.text);
+      var a = (out && out.audio) ? out.audio : out;
+      var copy = new Float32Array(a);
+      post({ type:"audio", id:m.id, audio:copy, sr:(out && (out.sampleRate || out.sr)) || 24000 }, [copy.buffer]);
+    }catch(err){
+      post({ type:"genError", id:m.id, msg:String((err && err.message) || err) });
     }
   }
 }
@@ -408,6 +461,19 @@ var KVOICES = [
   ['bf_lily','Lily, British woman']
 ];
 
+var FVOICES = [
+  ['heart','Heart, US woman (the Kokoro voice)'],
+  ['wren','Wren, US woman'],
+  ['everly','Everly, US woman, soft'],
+  ['hadley','Hadley, US woman, calm'],
+  ['bryony','Bryony, UK woman, warm'],
+  ['maeve','Maeve, UK woman, bright'],
+  ['miles','Miles, US man, resonant'],
+  ['trevor','Trevor, US man, lively'],
+  ['edwin','Edwin, UK man, crisp'],
+  ['hugh','Hugh, UK man, gentle']
+];
+
 /* ---------- helpers ---------- */
 var $ = function(s){ return document.querySelector(s); };
 var store = {
@@ -420,13 +486,15 @@ var old = store.get('lectern3:settings', {});
 var settings = Object.assign({
   speed: old.speed || 1, size: old.size || 20, skip: old.skip !== false, awake: false,
   source: 'system', allVoices: !!old.allVoices, gpu: false, ahead: 10,
-  kvoice: 'af_heart', pvoice: (old.voices && old.voices.basic) || ''
+  kvoice: 'af_heart', fvoice: 'heart', pvoice: (old.voices && old.voices.basic) || ''
 }, store.get('lectern4:settings', {}));
-if(['system','kokoro','phone'].indexOf(settings.source) < 0) settings.source = 'system';
+if(['system','fast','kokoro','phone'].indexOf(settings.source) < 0) settings.source = 'system';
 function saveSettings(){ store.set('lectern4:settings', settings); }
 function fmtSpeed(s){ return (Math.round(s * 100) / 100) + 'x'; }
 function fmtNum(n){ return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
-function isNatural(){ return settings.source === 'kokoro'; }
+function isNatural(){ return settings.source === 'kokoro' || settings.source === 'fast'; }
+function isFast(){ return settings.source === 'fast'; }
+function curVoice(){ return isFast() ? settings.fvoice : settings.kvoice; }
 
 /* ---------- state ---------- */
 var raw = [], fixed = [], pages = [];
@@ -959,12 +1027,12 @@ function hashStr(s){
 var worker = null, ttsState = 'idle';   // idle | loading | ready | error
 var readyPromise = null, readyRes = null, readyRej = null;
 var dl = {};                            // download progress per file
-var lastError = '', loadStart = 0, ticker = null, readyInfo = null;
+var lastError = '', loadStart = 0, ticker = null, workerKind = '';
 var jobId = 0, jobs = new Map();
 
 function resetWorker(){
   if(worker){ try{ worker.terminate(); }catch(e){} }
-  worker = null; ttsState = 'idle'; dl = {}; lastError = ''; readyInfo = null;
+  worker = null; ttsState = 'idle'; dl = {}; lastError = ''; workerKind = '';
   clearInterval(ticker);
   jobs.forEach(function(j){ j.reject(new Error('reset')); });
   jobs.clear();
@@ -979,18 +1047,23 @@ function ensureWorker(){
   ticker = setInterval(function(){ if(ttsState !== 'loading'){ clearInterval(ticker); return; } refreshStatus(); }, 1000);
   readyPromise = new Promise(function(res, rej){ readyRes = res; readyRej = rej; });
   readyPromise.catch(function(){});
+  workerKind = settings.source;
   try{
-    var src = $('#workerSrc').textContent.replace('__KOKORO_URL__', KOKORO_URL);
+    var src = isFast() ? $('#workerFastSrc').textContent : $('#workerSrc').textContent.replace('__KOKORO_URL__', KOKORO_URL);
     var url = URL.createObjectURL(new Blob([src], { type:'text/javascript' }));
     worker = new Worker(url, { type:'module' });
   }catch(e){
-    voiceFailed('This browser can\u2019t run the natural voice.');
+    voiceFailed('This browser can\u2019t run the natural voices.');
     return;
   }
   worker.onmessage = onWorkerMessage;
   worker.onerror = function(ev){ voiceFailed('The natural voice couldn\u2019t load. Check your connection and try again.', ev && ev.message); };
-  var gpu = !!(settings.gpu && navigator.gpu);
-  worker.postMessage({ type:'init', device: gpu ? 'webgpu' : 'wasm', dtype: gpu ? 'fp32' : 'q8' });
+  if(isFast()){
+    worker.postMessage({ type:'init', voice: settings.fvoice });
+  } else {
+    var gpu = !!(settings.gpu && navigator.gpu);
+    worker.postMessage({ type:'init', device: gpu ? 'webgpu' : 'wasm', dtype: gpu ? 'fp32' : 'q8' });
+  }
   refreshStatus();
 }
 
@@ -1001,7 +1074,6 @@ function onWorkerMessage(e){
     refreshStatus();
   } else if(m.type === 'ready'){
     ttsState = 'ready';
-    readyInfo = { iso:!!m.iso, cores:m.cores || 0 };
     clearInterval(ticker);
     if(readyRes) readyRes();
     refreshStatus();
@@ -1039,7 +1111,7 @@ function genAudio(text){
     jobs.set(id, { resolve:resolve, reject:reject });
     readyPromise.then(function(){
       if(!worker || !jobs.has(id)) return;
-      worker.postMessage({ type:'gen', id:id, text:text, voice:settings.kvoice });
+      worker.postMessage({ type:'gen', id:id, text:text, voice:curVoice() });
     }, function(err){ if(jobs.has(id)){ jobs.delete(id); reject(err); } });
   });
 }
@@ -1081,7 +1153,7 @@ async function synth(text){
 /* audio cache and work-ahead */
 var mem = new Map();
 var doneKeys = new Set();
-function audioKey(c){ return hashStr('k1|' + settings.kvoice + '|' + c.text); }
+function audioKey(c){ return hashStr(settings.source + '1|' + curVoice() + '|' + c.text); }
 
 function getAudio(c){
   var key = audioKey(c);
@@ -1473,16 +1545,12 @@ function naturalNote(){
       return 'Downloading the voice: ' + mb(d.loaded) + ' of ' + mb(d.total) + ' MB (' + Math.round(d.loaded / d.total * 100) + '%). First time only.';
     }
     var secs = Math.max(0, Math.round((Date.now() - loadStart) / 1000));
+    if(isFast()) return 'Loading the voice\u2026 ' + secs + 's. It is only a few MB.';
     return 'Starting the voice\u2026 ' + secs + 's. This can take a minute on some phones.';
   }
   if(ttsState === 'error') return 'The natural voice couldn\u2019t start' + (lastError ? ': ' + lastError : '.');
-  if(ttsState === 'ready'){
-    var t = 'The natural voice is ready';
-    if(readyInfo) t += readyInfo.iso ? ' (using several cores).' : ' (using one core).';
-    else t += '.';
-    return t;
-  }
-  return 'The voice downloads the first time you use it (about 90 MB).';
+  if(ttsState === 'ready') return isFast() ? 'The fast voice is ready.' : 'The natural voice is ready.';
+  return isFast() ? 'The voice loads the first time you use it (a few MB).' : 'The voice downloads the first time you use it (about 90 MB).';
 }
 
 function renderDownloadUI(){
@@ -1499,7 +1567,7 @@ function renderDownloadUI(){
   }
   var btn = $('#dlBtn');
   btn.hidden = !(isNatural() && (ttsState === 'idle' || ttsState === 'error'));
-  btn.textContent = ttsState === 'error' ? 'Try again' : 'Download the voice now';
+  btn.textContent = ttsState === 'error' ? 'Try again' : (isFast() ? 'Load the voice now' : 'Download the voice now');
 }
 
 function refreshStatus(){
@@ -1736,6 +1804,7 @@ function renderVoiceOptions(){
   vsel.innerHTML = '';
   var list = [];
   if(src === 'kokoro') list = KVOICES.map(function(v){ return { id:v[0], label:v[1] }; });
+  if(src === 'fast') list = FVOICES.map(function(v){ return { id:v[0], label:v[1] }; });
   if(src === 'phone') list = bvoices.map(function(x){ return { id:x.voiceURI, label:x.name + ' (' + x.lang + ')' }; });
   list.forEach(function(v){
     var o = document.createElement('option');
@@ -1746,6 +1815,10 @@ function renderVoiceOptions(){
     var hasK = list.some(function(v){ return v.id === settings.kvoice; });
     vsel.value = hasK ? settings.kvoice : list[0].id;
     settings.kvoice = vsel.value;
+  } else if(src === 'fast'){
+    var hasF = list.some(function(v){ return v.id === settings.fvoice; });
+    vsel.value = hasF ? settings.fvoice : list[0].id;
+    settings.fvoice = vsel.value;
   } else if(src === 'phone' && list.length){
     var hasP = list.some(function(v){ return v.id === settings.pvoice; });
     vsel.value = hasP ? settings.pvoice : list[0].id;
@@ -1753,29 +1826,15 @@ function renderVoiceOptions(){
   }
   $('#voiceHelp').textContent =
     src === 'system' ? 'No voice is picked, so Safari uses its own default English voice.' :
+    src === 'fast' ? 'Heart is the Kokoro voice. Switching voices takes a moment while the new one loads.' :
     src === 'kokoro' ? 'Heart and Bella are the most lifelike.' :
     'Your browser is sharing ' + bvoicesTotal + ' voice' + (bvoicesTotal === 1 ? '' : 's') + ' with Lectern. After you download a voice, fully close Safari and reopen this page. Voices that aren\u2019t downloaded play as the default voice.';
 }
 
-function threadsOff(){
-  try{ return localStorage.getItem('lectern:threads') === 'off'; }catch(e){ return false; }
-}
-function threadsNote(){
-  var cores = navigator.hardwareConcurrency || 0;
-  if(threadsOff()) return 'Off. The natural voice uses one core.';
-  if(window.crossOriginIsolated === true){
-    return 'On. The natural voice can use up to ' + Math.min(4, Math.ceil((cores || 1) / 2)) + ' cores.';
-  }
-  return 'Turned on, but your browser has not allowed it yet, so it is still using one core. Reload the page once, and if this stays the same, the helper file may be missing.';
-}
-
 function renderSource(){
   var src = settings.source;
-  $('#threadsRow').hidden = src !== 'kokoro';
-  $('#threadsChk').checked = !threadsOff();
-  $('#threadsNote').textContent = threadsNote();
   $('#srcSel').value = src;
-  $('#aheadRow').hidden = src !== 'kokoro';
+  $('#aheadRow').hidden = !isNatural();
   $('#gpuRow').hidden = !(src === 'kokoro' && navigator.gpu);
   $('#allVoicesRow').hidden = src !== 'phone';
   $('#allVoicesChk').checked = !!settings.allVoices;
@@ -1784,6 +1843,7 @@ function renderSource(){
   $('#aheadVal').textContent = settings.ahead;
   $('#srcHelp').textContent =
     src === 'system' ? 'Works instantly with no download. It stops when you leave Safari or lock the phone.' :
+    src === 'fast' ? 'Ten small natural voices that run on your phone and are quick to start. They keep playing when you leave Safari. The voice engine loads from mesmer.tools, so it needs a connection the first time.' :
     src === 'kokoro' ? 'A lifelike voice that runs on your phone. It keeps playing when you leave Safari, but it can be slow to prepare on some phones.' :
     'Choose from the voices your phone shares with Safari. It stops when you leave Safari or lock the phone.';
   renderVoiceOptions();
@@ -1801,7 +1861,7 @@ $('#srcSel').addEventListener('change', function(e){
   $('#notice').hidden = true;
   mem.clear(); doneKeys.clear(); invalidateQueue();
   if(isNatural()){
-    if(ttsState === 'error') resetWorker();
+    if(ttsState === 'error' || (worker && workerKind !== settings.source)) resetWorker();
     ensureWorker();
   }
   renderSource();
@@ -1809,7 +1869,10 @@ $('#srcSel').addEventListener('change', function(e){
 });
 
 vsel.addEventListener('change', function(e){
-  if(settings.source === 'kokoro'){
+  if(settings.source === 'fast'){
+    settings.fvoice = e.target.value; saveSettings();
+    resetWorker(); ensureWorker();
+  } else if(settings.source === 'kokoro'){
     settings.kvoice = e.target.value; saveSettings();
     mem.clear(); doneKeys.clear(); invalidateQueue();
   } else {
@@ -1852,13 +1915,6 @@ $('#testBtn').addEventListener('click', async function(){
   btn.textContent = 'Hear it';
 });
 
-$('#threadsChk').addEventListener('change', function(e){
-  try{
-    localStorage.setItem('lectern:threads', e.target.checked ? 'on' : 'off');
-    sessionStorage.removeItem('lectern:coi-tried');
-  }catch(err){}
-  location.reload();
-});
 $('#aheadRange').addEventListener('input', function(e){
   settings.ahead = +e.target.value; saveSettings();
   $('#aheadVal').textContent = settings.ahead;
