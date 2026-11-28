@@ -173,6 +173,14 @@ details.band .field{margin:.9rem 0 .3rem}
 .pgmark{font-family:"Figtree",system-ui,sans-serif; font-size:.78rem; font-weight:500; color:var(--muted); margin:2rem 0 .8rem; padding-top:.6rem; border-top:1px solid var(--line)}
 .pg:first-child .pgmark{margin-top:0; border-top:0; padding-top:0}
 .jump{position:absolute; right:0; bottom:100%; margin-bottom:.8rem; z-index:2; border:0; border-radius:999px; background:var(--accent); color:var(--accent-ink); padding:.6rem 1rem; font-weight:600; box-shadow:0 6px 18px var(--shadow)}
+.reader{-webkit-user-select:none; user-select:none; -webkit-touch-callout:none}
+.s.pressing{outline:2px solid var(--accent); outline-offset:1px; border-radius:.25em}
+.field input[type=text]{width:100%; font:inherit; padding:.75rem .9rem; border:1px solid var(--line); border-radius:12px; background:var(--bg); color:var(--ink)}
+.wfbtns{display:flex; gap:.6rem; flex-wrap:wrap; margin-top:1rem}
+.wfbtns .btn.primary{padding:.7rem 1.2rem; font-size:1rem}
+.ufrow{display:flex; align-items:center; gap:.7rem; padding:.55rem 0; border-top:1px solid var(--line)}
+.ufrow .what{flex:1; min-width:0; word-break:break-word}
+.ufrow small{display:block; color:var(--muted)}
 .chip{display:inline-grid; place-items:center}
 .chip svg{display:block}
 .eqcanvas{touch-action:none; cursor:pointer; -webkit-user-select:none; user-select:none}
@@ -308,7 +316,7 @@ body,body::before,.top,.bar,.sheet,.sample,.speedpanel,.fixnote,.dlbanner{backgr
         <span><b>Show every phone voice</b><small>Adds the novelty, robotic, and other-language voices. Turn this on if a voice you downloaded is missing.</small></span>
       </label>
 
-      <p class="tip" id="phoneTip" hidden>Want more voices? Open Settings, Accessibility, Read &amp; Speak, Voices. On iOS 17 and 18 it is Settings, Accessibility, Spoken Content, Voices. Pick English, choose an Enhanced or Premium voice, and tap the download arrow. Then fully close Safari and reopen Lectern.</p>
+      <p class="tip" id="phoneTip" hidden><b>No sound?</b> Flip the Ring/Silent switch on the side of your phone to ring. Phone voices stay quiet when it is on silent, and the fast voices still play.<br><br><b>Want more voices?</b> Open Settings, Accessibility, Read &amp; Speak, Voices. On iOS 17 and 18 it is Settings, Accessibility, Spoken Content, Voices. Pick English, choose an Enhanced or Premium voice, and tap the download arrow. Then fully close Safari and reopen Lectern.</p>
 
       <div class="field" id="aheadRow">
         <label for="aheadRange">Work ahead: <span id="aheadVal">20</span> sentences</label>
@@ -356,6 +364,7 @@ body,body::before,.top,.bar,.sheet,.sample,.speedpanel,.fixnote,.dlbanner{backgr
           <span class="lab">Text check</span>
           <button class="btn" id="fixOpen" type="button">Review broken characters</button>
           <small id="fixSummary">Open a PDF to see what was checked.</small>
+          <small>Tip: press and hold any word in the reader to correct it everywhere.</small>
         </div>
         <div class="field">
           <span class="lab">Saved audio</span>
@@ -402,8 +411,27 @@ body,body::before,.top,.bar,.sheet,.sample,.speedpanel,.fixnote,.dlbanner{backgr
   <div class="in">
     <h2>Review text fixes</h2>
     <p class="hint" style="margin-top:0">Some PDFs store letter pairs like &ldquo;Th&rdquo; or &ldquo;tt&rdquo; as odd symbols. Lectern checked each one against a dictionary. Change any that look wrong.</p>
+    <div id="userFixBox"></div>
     <div id="fixList"></div>
     <button class="btn primary" id="closeFix" type="button">Done</button>
+  </div>
+</div>
+
+<div class="sheet" id="wordSheet" hidden role="dialog" aria-label="Fix a word">
+  <div class="in">
+    <h2>Fix a word</h2>
+    <p class="hint" style="margin-top:0">You pressed on <b id="wfTapped"></b></p>
+    <div class="field">
+      <label for="wfInput">It should say</label>
+      <input type="text" id="wfInput" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+    </div>
+    <p class="hint" id="wfPreview"></p>
+    <div class="citelist" id="wfExamples"></div>
+    <div class="wfbtns">
+      <button class="btn primary" id="wfAll" type="button">Fix everywhere</button>
+      <button class="btn" id="wfOne" type="button" hidden>Only this exact word</button>
+      <button class="btn" id="wfCancel" type="button">Cancel</button>
+    </div>
   </div>
 </div>
 
@@ -680,6 +708,7 @@ var overrides = {};
 var report = { syms:{}, total:0 };
 var pos = { p:0, k:0 };
 var docKey = '', docTitle = '', docType = '';
+var userFix = { rules:[], words:{} }, userFixKey = '', userStats = {};
 var playing = false, busy = false;
 var wakeLock = null;
 
@@ -878,6 +907,11 @@ function learnMapping(){
 }
 
 function repairLine(t, prevTail){
+  var a = userFix.rules.length ? applyUserRules(t, prevTail) : t;
+  var b = repairCore(a, prevTail);
+  return Object.keys(userFix.words).length ? applyUserWords(b, prevTail) : b;
+}
+function repairCore(t, prevTail){
   var os = occ(t);
   if(!os.length) return t;
   var out = '', last = 0;
@@ -918,6 +952,7 @@ function repairLine(t, prevTail){
 }
 
 function repairAll(){
+  userStats = {};
   buildCorpus();
   learnMapping();
   report = { syms:{}, total:0 };
@@ -1600,6 +1635,24 @@ try{ audioEl.preservesPitch = true; audioEl.webkitPreservesPitch = true; }catch(
 audioEl.style.display = 'none';
 document.body.appendChild(audioEl);
 
+// While a phone voice speaks, a silent sound plays. It asks iOS to treat the page as media playback,
+// which can keep phone voices audible when the ring/silent switch is set to silent.
+var keepEl = new Audio();
+keepEl.loop = true; keepEl.preload = 'auto';
+keepEl.setAttribute('playsinline', ''); keepEl.style.display = 'none';
+document.body.appendChild(keepEl);
+var keepUrl = '';
+function keepStart(){
+  try{ if(navigator.audioSession) navigator.audioSession.type = 'playback'; }catch(e){}
+  try{
+    if(!keepUrl) keepUrl = URL.createObjectURL(floatToWav(new Float32Array(24000), 24000));
+    if(keepEl.getAttribute('data-k') !== keepUrl){ keepEl.src = keepUrl; keepEl.setAttribute('data-k', keepUrl); }
+    var kp = keepEl.play();
+    if(kp && kp.catch) kp.catch(function(){});
+  }catch(e){}
+}
+function keepStop(){ try{ keepEl.pause(); }catch(e){} }
+
 var unlocked = false;
 function unlockAudio(){
   if(unlocked || !isNatural()) return;
@@ -1676,7 +1729,7 @@ function killAudio(){
   }
 }
 
-var utterRefs = [];
+var utterRefs = [], voiceBroken = {};
 var basicWaiting = false;
 
 // Speaks one sentence with the phone's own voice. Resolves true when it finishes,
@@ -1706,7 +1759,7 @@ function speakBasic(text){
         try{ syn.resume(); }catch(e){}
         var u = new SpeechSynthesisUtterance(text);
         u.rate = Math.min(settings.speed, 2);
-        u.pitch = Math.max(0.5, Math.min(2, Math.pow(2, settings.fx.pitch / 12)));
+        if(Math.abs(settings.fx.pitch) >= 0.05) u.pitch = Math.max(0.5, Math.min(2, Math.pow(2, settings.fx.pitch / 12)));
         var bv = null;
         {
           var pool = [];
@@ -1714,6 +1767,7 @@ function speakBasic(text){
           if(!pool.length) pool = bvoices;
           for(var i=0;i<pool.length;i++){ if(pool[i].voiceURI === settings.pvoice){ bv = pool[i]; break; } }
           if(!bv) bv = bvoices[0] || null;
+          if(bv && voiceBroken[bv.voiceURI]) bv = null;       // this one would not play: use the phone\u2019s default
         }
         if(bv){ u.voice = bv; u.lang = bv.lang; } else { u.lang = 'en-US'; }
         cur = u; utterRefs = [u];
@@ -1728,6 +1782,13 @@ function speakBasic(text){
           if(u !== cur) return;
           var code = e && e.error;
           if(code === 'interrupted' || code === 'canceled'){ finish(false); return; }
+          if(u.voice && !voiceBroken[u.voice.voiceURI] && attempts < 3 && /voice|language|synthesis|invalid/.test(code || '')){
+            voiceBroken[u.voice.voiceURI] = true;
+            showNotice('\u201c' + u.voice.name + '\u201d didn\u2019t play, so Lectern is using your phone\u2019s default voice.');
+            cur = null;
+            setTimeout(function(){ if(!finished) attempt(); }, 120);
+            return;
+          }
           finish({ error: code || 'unknown' });
         };
         syn.speak(u);
@@ -1760,7 +1821,7 @@ function basicFailed(code){
   releaseWake();
   var msg;
   if(code === 'silent'){
-    msg = 'Your phone didn\u2019t start speaking. Check that the silent switch is off and the volume is up, then tap play. If it stays quiet, try the fast voices.';
+    msg = 'Your phone didn\u2019t start speaking. Flip the Ring/Silent switch on the side of your phone to ring, turn the volume up, then tap play. If it stays quiet, try the fast voices.';
   } else if(code === 'not-allowed'){
     msg = 'Safari blocked the voice. Tap play again.';
   } else if(code === 'voice-unavailable' || code === 'language-unavailable'){
@@ -1776,11 +1837,12 @@ function stopLoop(){
   loopToken++;
   loopAlive = false;
   killAudio();
+  keepStop();
   busy = false;
 }
 
 function startLoop(){
-  if(isNatural()) ensureWorker();
+  if(isNatural()) ensureWorker(); else keepStart();
   var my = ++loopToken;
   runLoop(my);
 }
@@ -2026,8 +2088,10 @@ function loadMammoth(){
 function buildDocxPages(paras){
   var out = [], cur = { paras:[], flat:[] }, count = 0;
   resetCiteStats();
+  userStats = {};
   paras.forEach(function(pt){
     var sents = [];
+    pt = applyUserFixes(pt, '');
     if(settings.cites) pt = stripCites(pt);
     splitSentences(pt).forEach(function(s){
       if(settings.cites && !/[A-Za-z0-9]/.test(s)) return;
@@ -2060,6 +2124,7 @@ async function loadDocx(file){
     }).filter(Boolean);
     docType = 'docx';
     raw = []; fixed = []; overrides = {}; report = { syms:{}, total:0 };
+    loadUserFix(file);
     docxParas = paras;
     pages = buildDocxPages(paras);
     var first = nextPageWithText(0);
@@ -2124,6 +2189,7 @@ async function loadPdf(file){
     docType = 'pdf';
     docKey = 'lectern3:pos:' + file.name + ':' + file.size;
     overrides = store.get('lectern3:fix:' + file.name + ':' + file.size, {});
+    loadUserFix(file);
 
     if(hasSuspects()){
       setLoadProgress('Checking the text for broken characters', 1);
@@ -2170,15 +2236,17 @@ async function loadPdf(file){
 
 /* ---------- text fix review ---------- */
 function fixSummaryText(){
-  if(docType === 'docx') return 'Word files don\u2019t need this check.';
+  var mine = userFix.rules.length + Object.keys(userFix.words).length;
+  var mineTxt = mine ? ' You added ' + mine + ' correction' + (mine === 1 ? '' : 's') + '.' : '';
+  if(docType === 'docx') return 'Word files are not checked automatically.' + mineTxt;
   var syms = Object.keys(report.syms);
   if(!raw.length) return 'Open a PDF to see what was checked.';
-  if(!syms.length) return 'No broken characters found in this PDF.';
+  if(!syms.length) return 'No broken characters found in this PDF.' + mineTxt;
   var fixedSyms = syms.filter(function(s){ return report.syms[s].to !== '__keep'; });
   var left = syms.length - fixedSyms.length;
   var txt = 'Repaired ' + fmtNum(report.total) + ' spot' + (report.total === 1 ? '' : 's') + '.';
   if(left) txt += ' ' + left + ' symbol' + (left === 1 ? '' : 's') + ' left as is.';
-  return txt;
+  return txt + mineTxt;
 }
 
 function refreshFixUI(showNote){
@@ -2202,13 +2270,14 @@ function symLabel(s){
 }
 
 function renderFixList(){
+  renderUserFixes();
   var box = $('#fixList');
   box.innerHTML = '';
   var syms = Object.keys(report.syms);
   if(!syms.length){
     var p = document.createElement('p');
     p.className = 'hint';
-    p.textContent = 'No broken characters were found in this PDF.';
+    p.textContent = docType === 'docx' ? 'Word files are not checked automatically.' : 'No broken characters were found in this PDF.';
     box.appendChild(p);
     return;
   }
@@ -2262,7 +2331,7 @@ function applyOverrides(){
 
 /* ---------- sheets ---------- */
 function openSheet(id){ $('#scrim').hidden = false; $(id).hidden = false; }
-function closeSheets(){ $('#scrim').hidden = true; $('#sheet').hidden = true; $('#fixSheet').hidden = true; }
+function closeSheets(){ $('#scrim').hidden = true; $('#sheet').hidden = true; $('#fixSheet').hidden = true; $('#wordSheet').hidden = true; }
 
 /* ---------- voice settings UI ---------- */
 var vsel = $('#voiceSel');
@@ -2277,7 +2346,8 @@ function loadBVoices(){
   function score(x){
     var s = 0;
     if(x.lang && x.lang.toLowerCase().indexOf(lang) === 0) s += 10;
-    if(/premium|enhanced|natural|neural|siri/i.test(x.name + ' ' + x.voiceURI)) s += 5;
+    if(/premium|enhanced|natural|neural/i.test(x.name + ' ' + x.voiceURI)) s += 5;
+    if(/siri|ttsbundle/i.test(x.name + ' ' + x.voiceURI)) s -= 30;   // these often make no sound in Safari
     if(x.localService) s += 1;
     return s;
   }
@@ -2377,7 +2447,9 @@ async function hearSample(){
   var btns = [$('#testBtn'), $('#fxTest')];
   if(!isNatural()){
     if('speechSynthesis' in window){
+      keepStart();
       speakBasic(sample).then(function(r){
+        keepStop();
         if(r && r.error){
           $('#voiceHelp').textContent = r.error === 'silent'
             ? 'Your phone didn\u2019t start speaking. Check that the silent switch is off and the volume is up.'
@@ -2492,6 +2564,283 @@ $('#dlBtn').addEventListener('click', function(){
 });
 $('#scrim').addEventListener('click', closeSheets);
 $('#closeSheet').addEventListener('click', closeSheets);
+
+/* ---------- your own corrections (long press a word) ---------- */
+function escRe(s){ return String(s).replace(/[.*+?^${}()|[\]\\\/-]/g, '\\$&'); }
+function capFirst(s){ return s.charAt(0).toUpperCase() + s.slice(1); }
+function loadUserFix(file){
+  userFixKey = 'lectern7:userfix:' + file.name + ':' + file.size;
+  var s = store.get(userFixKey, {}) || {};
+  userFix = { rules:Array.isArray(s.rules) ? s.rules : [], words:(s.words && typeof s.words === 'object') ? s.words : {} };
+}
+function saveUserFix(){ if(userFixKey) store.set(userFixKey, userFix); }
+
+// a letter swapped for one odd symbol, like !e for the: fixes every word with that symbol in that place
+function inferRule(broken, fixed){
+  var a = 0;
+  while(a < broken.length && a < fixed.length && broken.charAt(a) === fixed.charAt(a)) a++;
+  var b = 0;
+  while(b < broken.length - a && b < fixed.length - a && broken.charAt(broken.length - 1 - b) === fixed.charAt(fixed.length - 1 - b)) b++;
+  var bm = broken.slice(a, broken.length - b), fm = fixed.slice(a, fixed.length - b);
+  if(bm.length !== 1 || /[A-Za-z0-9\s]/.test(bm) || !/^[A-Za-z]{1,4}$/.test(fm)) return null;
+  if(a === 0 && b === 0) return null;
+  var pos = a === 0 ? 'i' : (b === 0 ? 'f' : 'm');
+  if(pos === 'f' && /["'\u2018\u2019\u201c\u201d]/.test(bm)) return null;
+  return { sym:bm, pos:pos, rep:fm };
+}
+// the symbol does not say whether the letter was capital, so common words follow the sentence
+function adaptInitial(rep, rest, before, prevTail){
+  if(!/^[A-Za-z]+$/.test(rep)) return rep;
+  var cap = /[A-Z]/.test(rep.charAt(0)), base = rep.toLowerCase();
+  var start = sentenceStart(before, prevTail);
+  if(SEED.has((base + rest).toLowerCase())) return start ? capFirst(base) : base;
+  return (start || cap) ? capFirst(base) : base;
+}
+function adaptExact(broken, fixed, before, prevTail){
+  if(/^[A-Za-z]/.test(broken) || !/^[A-Za-z]+$/.test(fixed)) return fixed;
+  var w = fixed.toLowerCase();
+  if(SEED.has(w)) return sentenceStart(before, prevTail) ? capFirst(w) : w;
+  return fixed;
+}
+function ruleRe(r){
+  var s = escRe(r.sym);
+  if(r.pos === 'i') return new RegExp('(^|[\\s(\\["\\u201c\\u2018\\u2014\\-])' + s + '([A-Za-z]+)', 'g');
+  if(r.pos === 'f') return new RegExp('([A-Za-z]+)' + s + '(?![A-Za-z])', 'g');
+  return new RegExp('([A-Za-z]+)' + s + '([A-Za-z]+)', 'g');
+}
+function applyUserRule(t, prevTail, r, idx, collect){
+  var quote = /["'\u2018\u2019\u201c\u201d]/.test(r.sym), key = 'r' + idx;
+  function hit(from, to){
+    if(collect) collect.push({ from:from, to:to }); else userStats[key] = (userStats[key] || 0) + 1;
+  }
+  if(r.pos === 'i'){
+    return t.replace(ruleRe(r), function(m, a, rest, off, str){
+      if(quote && (isWord(rest) || REAL_SHORT[rest.toLowerCase()])) return m;     // a real opening quote
+      var rp = adaptInitial(r.rep, rest, str.slice(0, off + a.length), prevTail);
+      hit(r.sym + rest, rp + rest);
+      return a + rp + rest;
+    });
+  }
+  if(r.pos === 'f'){
+    return t.replace(ruleRe(r), function(m, left){
+      hit(left + r.sym, left + r.rep);
+      return left + r.rep;
+    });
+  }
+  return t.replace(ruleRe(r), function(m, left, right){
+    if(/['\u2019]/.test(r.sym) && /^(s|t|d|ll|re|ve|m)$/i.test(right)) return m;    // contractions like don't
+    hit(left + r.sym + right, left + r.rep + right);
+    return left + r.rep + right;
+  });
+}
+function applyUserRules(t, prevTail, collect){
+  for(var i=0;i<userFix.rules.length;i++) t = applyUserRule(t, prevTail, userFix.rules[i], i, collect);
+  return t;
+}
+function applyUserWords(t, prevTail, collect){
+  var keys = Object.keys(userFix.words);
+  for(var i=0;i<keys.length;i++){
+    var broken = keys[i], fixedW = userFix.words[broken];
+    t = t.replace(new RegExp('(^|[^A-Za-z0-9])' + escRe(broken) + '(?![A-Za-z0-9])', 'g'), function(m, pre, off, str){
+      var to = adaptExact(broken, fixedW, str.slice(0, off + pre.length), prevTail);
+      if(collect) collect.push({ from:broken, to:to }); else userStats['w:' + broken] = (userStats['w:' + broken] || 0) + 1;
+      return pre + to;
+    });
+  }
+  return t;
+}
+function applyUserFixes(t, prevTail){ return applyUserWords(applyUserRules(t, prevTail), prevTail); }
+
+function ruleText(r){
+  var where = r.pos === 'i' ? 'at the start of a word' : (r.pos === 'f' ? 'at the end of a word' : 'inside a word');
+  return '\u201c' + r.sym + '\u201d \u2192 \u201c' + r.rep + '\u201d ' + where;
+}
+function renderUserFixes(){
+  var box = $('#userFixBox');
+  if(!box) return;
+  box.innerHTML = '';
+  var rows = [];
+  userFix.rules.forEach(function(r, i){ rows.push({ text:ruleText(r), n:userStats['r' + i] || 0, rm:function(){ userFix.rules.splice(i, 1); } }); });
+  Object.keys(userFix.words).forEach(function(b){
+    rows.push({ text:'\u201c' + b + '\u201d \u2192 \u201c' + userFix.words[b] + '\u201d, this exact word', n:userStats['w:' + b] || 0, rm:function(){ delete userFix.words[b]; } });
+  });
+  if(!rows.length) return;
+  var hd = document.createElement('span'); hd.className = 'lab'; hd.textContent = 'Your corrections';
+  box.appendChild(hd);
+  rows.forEach(function(r){
+    var row = document.createElement('div'); row.className = 'ufrow';
+    var what = document.createElement('div'); what.className = 'what';
+    var b = document.createElement('span'); b.textContent = r.text;
+    var sm = document.createElement('small'); sm.textContent = r.n + ' place' + (r.n === 1 ? '' : 's') + ' fixed';
+    what.appendChild(b); what.appendChild(sm);
+    var btn = document.createElement('button'); btn.type = 'button'; btn.className = 'btn small'; btn.textContent = 'Remove';
+    btn.addEventListener('click', function(){ r.rm(); saveUserFix(); reapplyFixes(); });
+    row.appendChild(what); row.appendChild(btn);
+    box.appendChild(row);
+  });
+  var sp = document.createElement('div'); sp.style.height = '1rem'; box.appendChild(sp);
+}
+
+// rebuild the text with the new corrections and stay where you were reading
+function captureView(){
+  var vp = pageInView(), e = pageEls[vp];
+  return e ? { p:vp, top:e.getBoundingClientRect().top } : null;
+}
+function restoreView(v){
+  if(!v) return;
+  var e = pageEls[v.p];
+  if(!e) return;
+  progUntil = Date.now() + 1500;
+  window.scrollBy(0, e.getBoundingClientRect().top - v.top);
+}
+function reapplyFixes(){
+  if(!pages.length) return;
+  var view = captureView(), keep = { p:pos.p, k:pos.k };
+  stopLoop(); playing = false; releaseWake();
+  mem.clear(); doneKeys.clear(); invalidateQueue();
+  userStats = {};
+  if(docType === 'docx') pages = buildDocxPages(docxParas);
+  else { repairAll(); buildAll(); }
+  pos = keep;
+  if(!pages[pos.p] || !pages[pos.p].flat.length){
+    var n = nextPageWithText(pos.p);
+    if(n === -1) n = prevPageWithText(pos.p);
+    if(n === -1) return;
+    pos = { p:n, k:0 };
+  }
+  pos.k = Math.min(pos.k, pages[pos.p].flat.length - 1);
+  $('#pageRange').max = pages.length;
+  render(); highlight(false);
+  restoreView(view);
+  refreshFixUI(false); renderFixList(); renderCiteInfo(); updateBar();
+}
+
+/* ---------- long press a word to fix it ---------- */
+var wf = { token:'', rule:null }, lpState = null, lpFiredAt = 0;
+function wordAtPoint(x, y){
+  var node = null, off = 0;
+  if(document.caretRangeFromPoint){
+    var rg = document.caretRangeFromPoint(x, y);
+    if(rg){ node = rg.startContainer; off = rg.startOffset; }
+  } else if(document.caretPositionFromPoint){
+    var cp = document.caretPositionFromPoint(x, y);
+    if(cp){ node = cp.offsetNode; off = cp.offset; }
+  }
+  if(!node || node.nodeType !== 3) return null;
+  var t = node.textContent || '';
+  if(!t) return null;
+  var i = Math.min(off, t.length), j = i;
+  while(i > 0 && !/\s/.test(t.charAt(i - 1))) i--;
+  while(j < t.length && !/\s/.test(t.charAt(j))) j++;
+  var tok = t.slice(i, j).replace(/^[(\[\u201c\u2018]+/, '').replace(/[.,;:)\]\u201d\u2019]+$/, '');
+  return tok || null;
+}
+function cancelLP(){
+  if(!lpState) return;
+  clearTimeout(lpState.timer);
+  if(lpState.span) lpState.span.classList.remove('pressing');
+  lpState = null;
+}
+el.reader.addEventListener('pointerdown', function(e){
+  if(e.pointerType === 'mouse' && e.button !== 0) return;
+  var sp = e.target.closest && e.target.closest('.s');
+  if(!sp) return;
+  cancelLP();
+  var st = { x:e.clientX, y:e.clientY, span:sp };
+  st.timer = setTimeout(function(){
+    if(lpState !== st) return;
+    var tok = wordAtPoint(st.x, st.y);
+    lpFiredAt = Date.now();
+    cancelLP();
+    if(tok) openWordFix(tok);
+  }, 520);
+  sp.classList.add('pressing');
+  lpState = st;
+});
+el.reader.addEventListener('pointermove', function(e){
+  if(lpState && Math.abs(e.clientX - lpState.x) + Math.abs(e.clientY - lpState.y) > 14) cancelLP();
+});
+['pointerup', 'pointercancel', 'pointerleave'].forEach(function(t){ el.reader.addEventListener(t, cancelLP); });
+window.addEventListener('scroll', cancelLP, { passive:true });
+el.reader.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+
+function countInPages(tok){
+  var re = new RegExp('(^|[^A-Za-z0-9])' + escRe(tok) + '(?![A-Za-z0-9])', 'g'), n = 0;
+  pages.forEach(function(pg){ pg.flat.forEach(function(s){ var m = s.match(re); if(m) n += m.length; }); });
+  return n;
+}
+function previewRule(r){
+  var found = [], i = userFix.rules.length;
+  var probe = [r];
+  function scan(t){
+    var tmp = userFix; userFix = { rules:probe, words:{} };
+    try{ applyUserRules(t, '', found); } finally { userFix = tmp; }
+  }
+  if(docType === 'docx') docxParas.forEach(scan);
+  else raw.forEach(function(lines){ lines.forEach(function(l){ scan(l.t); }); });
+  return found;
+}
+function wfUpdate(){
+  var fixedWord = $('#wfInput').value.trim(), tok = wf.token;
+  var all = $('#wfAll'), one = $('#wfOne'), prev = $('#wfPreview'), ex = $('#wfExamples');
+  ex.innerHTML = ''; wf.rule = null; one.hidden = true;
+  if(!fixedWord || fixedWord === tok){
+    prev.textContent = 'Type the corrected word above.';
+    all.disabled = true; all.textContent = 'Fix everywhere';
+    return;
+  }
+  all.disabled = false;
+  var rule = inferRule(tok, fixedWord), nWord = countInPages(tok);
+  if(rule){
+    var found = previewRule(rule);
+    if(found.length){
+      wf.rule = rule;
+      var tally = {};
+      found.forEach(function(f){ var k = f.from + '\u0000' + f.to; tally[k] = (tally[k] || 0) + 1; });
+      var keys = Object.keys(tally).sort(function(a, b){ return tally[b] - tally[a]; });
+      prev.textContent = 'This swaps \u201c' + rule.sym + '\u201d for \u201c' + rule.rep + '\u201d ' + (rule.pos === 'i' ? 'at the start of a word' : (rule.pos === 'f' ? 'at the end of a word' : 'inside a word')) + '. It would fix ' + found.length + ' place' + (found.length === 1 ? '' : 's') + ':';
+      keys.slice(0, 8).forEach(function(k){
+        var p = k.split('\u0000'), d = document.createElement('div');
+        var odd = !isWord(p[1].toLowerCase().replace(/[^a-z]/g, '')) && !/^[A-Z]/.test(p[1]);
+        d.textContent = p[0] + ' \u2192 ' + p[1] + (tally[k] > 1 ? '  (' + tally[k] + ')' : '') + (odd ? '  \u2014 not a known word' : '');
+        ex.appendChild(d);
+      });
+      if(keys.length > 8){ var more = document.createElement('div'); more.textContent = 'and ' + (keys.length - 8) + ' more'; ex.appendChild(more); }
+      all.textContent = 'Fix all ' + found.length;
+      one.hidden = false; one.textContent = 'Only \u201c' + tok + '\u201d (' + nWord + ')';
+      return;
+    }
+  }
+  prev.textContent = 'This word appears ' + nWord + ' time' + (nWord === 1 ? '' : 's') + ' in the document.';
+  all.textContent = 'Fix everywhere (' + nWord + ')';
+}
+function openWordFix(tok){
+  if(playing) pause();
+  wf.token = tok;
+  $('#wfTapped').textContent = tok;
+  $('#wfInput').value = tok;
+  wfUpdate();
+  openSheet('#wordSheet');
+  ensureDict().then(function(){ if(!$('#wordSheet').hidden) wfUpdate(); }).catch(function(){});
+  setTimeout(function(){ var i = $('#wfInput'); try{ i.focus(); i.select(); }catch(e){} }, 80);
+}
+function wfApply(asRule){
+  var fixedWord = $('#wfInput').value.trim(), tok = wf.token;
+  if(!fixedWord || fixedWord === tok) return;
+  if(asRule && wf.rule){
+    var r = wf.rule, same = userFix.rules.filter(function(x){ return x.sym === r.sym && x.pos === r.pos; })[0];
+    if(same) same.rep = r.rep; else userFix.rules.push(r);
+  } else {
+    userFix.words[tok] = fixedWord;
+  }
+  saveUserFix();
+  closeSheets();
+  reapplyFixes();
+}
+$('#wfInput').addEventListener('input', wfUpdate);
+$('#wfAll').addEventListener('click', function(){ wfApply(true); });
+$('#wfOne').addEventListener('click', function(){ wfApply(false); });
+$('#wfCancel').addEventListener('click', closeSheets);
 
 /* ---------- paper look: light and dark, with a faint grain ---------- */
 var PAPER_TEX = 0.95, PAPER_FIB = 0.05;
@@ -2905,6 +3254,7 @@ window.addEventListener('drop', function(e){
 });
 
 el.reader.addEventListener('click', function(e){
+  if(Date.now() - lpFiredAt < 800) return;
   var sp = e.target.closest('.s');
   if(!sp) return;
   unlockAudio();
