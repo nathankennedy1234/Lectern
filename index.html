@@ -975,18 +975,30 @@ function idb(){
   });
   return idbP;
 }
+var idbDead = false;
+function within(p, ms){
+  return Promise.race([p, new Promise(function(res){ setTimeout(function(){ res('__timeout'); }, ms); })]);
+}
 async function idbGet(key){
-  var db = await idb(); if(!db) return null;
-  return new Promise(function(res){
+  if(idbDead) return null;
+  var db = await within(idb(), 1500);
+  if(db === '__timeout'){ idbDead = true; return null; }
+  if(!db) return null;
+  var out = await within(new Promise(function(res){
     try{
       var q = db.transaction('audio').objectStore('audio').get(key);
       q.onsuccess = function(){ res(q.result || null); };
       q.onerror = function(){ res(null); };
     }catch(e){ res(null); }
-  });
+  }), 1500);
+  if(out === '__timeout'){ idbDead = true; return null; }
+  return out;
 }
 async function idbPut(key, blob){
-  var db = await idb(); if(!db) return;
+  if(idbDead) return;
+  var db = await within(idb(), 1500);
+  if(db === '__timeout'){ idbDead = true; return; }
+  if(!db) return;
   try{ db.transaction('audio', 'readwrite').objectStore('audio').put(blob, key); }catch(e){}
 }
 async function idbClear(){
@@ -1147,7 +1159,15 @@ function floatToWav(f32, sr){
 
 async function synth(text){
   var r = await genAudio(text);
-  return floatToWav(r.audio, r.sr);
+  var a = r.audio, peak = 0, bad = false;
+  for(var i=0;i<a.length;i++){
+    var v = a[i];
+    if(v !== v){ bad = true; break; }
+    var av = v < 0 ? -v : v;
+    if(av > peak) peak = av;
+  }
+  if(bad || peak < 0.0005 || a.length < 100) throw new Error('the voice made silence');
+  return floatToWav(a, r.sr);
 }
 
 /* audio cache and work-ahead */
@@ -1213,7 +1233,7 @@ function unlockAudio(){
   }catch(e){ unlocked = false; }
 }
 
-var loopToken = 0, loopAlive = false;
+var loopToken = 0, loopAlive = false, busySince = 0, busyTimer = null;
 var endRes = null, curChunk = null, curUrl = null, pendingOffset = 0;
 var basicRes = null;
 
@@ -1423,7 +1443,7 @@ async function runLoop(my){
         continue;
       }
       var c = chunkAt(pos.p, pos.k);
-      busy = true; updateBar();
+      busy = true; busySince = Date.now(); updateBar();
       var cur = getAudio(c);
       curChunk = c;
       prefetch(c);
@@ -1574,7 +1594,11 @@ function refreshStatus(){
   var s = '';
   if(isNatural()){
     if(ttsState === 'loading') s = naturalNote();
-    else if(playing && busy) s = 'Preparing the next sentence\u2026';
+    else if(playing && busy){
+      var waited = Math.round((Date.now() - busySince) / 1000);
+      s = 'Preparing the next sentence\u2026' + (waited >= 3 ? ' ' + waited + 's' : '');
+      if(!busyTimer) busyTimer = setInterval(function(){ if(!(playing && busy)){ clearInterval(busyTimer); busyTimer = null; return; } refreshStatus(); }, 1000);
+    }
     else if(playing && ttsState === 'ready' && curChunk && nextChunk(curChunk)){
       var n = readyAhead();
       s = n + ' section' + (n === 1 ? '' : 's') + ' ready ahead';
