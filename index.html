@@ -1433,7 +1433,10 @@ function loadBVoices(){
     if(x.localService) s += 1;
     return s;
   }
-  bvoices = Array.prototype.slice.call(v).sort(function(a,b){ return score(b) - score(a) || a.name.localeCompare(b.name); });
+  var NOVELTY = /^(albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|fred|junior|kathy|ralph)\b/i;
+  var all = Array.prototype.slice.call(v).filter(function(x){ return !NOVELTY.test(x.name); });
+  var same = all.filter(function(x){ return x.lang && x.lang.toLowerCase().indexOf(lang) === 0; });
+  bvoices = (same.length ? same : all).sort(function(a,b){ return score(b) - score(a) || a.name.localeCompare(b.name); });
   if(settings.source === 'basic') renderVoiceOptions();
 }
 if('speechSynthesis' in window){
