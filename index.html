@@ -256,6 +256,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,.s:focus-visible{o
       <small id="voiceHelp"></small>
     </div>
 
+    <label class="toggle" id="allVoicesRow" hidden>
+      <input type="checkbox" id="allVoicesChk">
+      <span><b>Show every voice this browser shares</b><small>Includes novelty and other-language voices. Turn this on if a voice you downloaded is missing.</small></span>
+    </label>
+
     <div class="field">
       <label for="sizeRange">Text size</label>
       <input type="range" id="sizeRange" min="16" max="30" step="1" value="20">
@@ -317,7 +322,7 @@ var store = {
 };
 var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-var settings = Object.assign({ speed:1, size:20, skip:true, awake:false, source:'basic', model:'eleven_flash_v2_5' }, store.get('lectern3:settings', {}));
+var settings = Object.assign({ speed:1, size:20, skip:true, awake:false, source:'basic', model:'eleven_flash_v2_5', allVoices:false }, store.get('lectern3:settings', {}));
 settings.keys = Object.assign({ google:'', eleven:'' }, settings.keys || {});
 settings.voices = Object.assign({ google:'en-US-Chirp3-HD-Aoede', eleven:'', basic:'' }, settings.voices || {});
 function saveSettings(){ store.set('lectern3:settings', settings); }
@@ -1415,7 +1420,7 @@ function closeSheets(){ $('#scrim').hidden = true; $('#sheet').hidden = true; $(
 
 /* ---------- voice settings UI ---------- */
 var vsel = $('#voiceSel');
-var bvoices = [];
+var bvoices = [], bvoicesTotal = 0;
 var voiceLists = {
   google: store.get('lectern3:voices:google', null),
   eleven: store.get('lectern3:voices:eleven', null)
@@ -1434,9 +1439,14 @@ function loadBVoices(){
     return s;
   }
   var NOVELTY = /^(albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|fred|junior|kathy|ralph)\b/i;
-  var all = Array.prototype.slice.call(v).filter(function(x){ return !NOVELTY.test(x.name); });
-  var same = all.filter(function(x){ return x.lang && x.lang.toLowerCase().indexOf(lang) === 0; });
-  bvoices = (same.length ? same : all).sort(function(a,b){ return score(b) - score(a) || a.name.localeCompare(b.name); });
+  bvoicesTotal = v.length;
+  var all = Array.prototype.slice.call(v);
+  if(!settings.allVoices){
+    all = all.filter(function(x){ return !NOVELTY.test(x.name); });
+    var same = all.filter(function(x){ return x.lang && x.lang.toLowerCase().indexOf(lang) === 0; });
+    if(same.length) all = same;
+  }
+  bvoices = all.sort(function(a,b){ return score(b) - score(a) || a.name.localeCompare(b.name); });
   if(settings.source === 'basic') renderVoiceOptions();
 }
 if('speechSynthesis' in window){
@@ -1477,7 +1487,7 @@ function renderVoiceOptions(){
     settings.voices[src] = vsel.value;
   }
   $('#voiceHelp').textContent =
-    src === 'basic' ? 'Voices that aren\u2019t downloaded to your phone play as the default voice. On iPhone, download more under Settings, Accessibility, Spoken Content, Voices.' :
+    src === 'basic' ? 'Your browser is sharing ' + bvoicesTotal + ' voice' + (bvoicesTotal === 1 ? '' : 's') + ' with Lectern. After you download a voice, fully close Safari and reopen this page. On iPhone, download voices under Settings, Accessibility, Read & Speak, Voices.' :
     (src === 'eleven' && !(voiceLists.eleven && voiceLists.eleven.length) ? 'Save your key to load your ElevenLabs voices.' : '');
 }
 
@@ -1486,6 +1496,8 @@ function renderSource(){
   $('#srcSel').value = src;
   $('#keyBlock').hidden = src === 'basic';
   $('#modelRow').hidden = src !== 'eleven';
+  $('#allVoicesRow').hidden = src !== 'basic';
+  $('#allVoicesChk').checked = !!settings.allVoices;
   $('#keyInput').value = src === 'basic' ? '' : (settings.keys[src] || '');
   $('#keyStatus').textContent = '';
   $('#srcHelp').textContent =
@@ -1566,6 +1578,12 @@ $('#testBtn').addEventListener('click', async function(){
   btn.textContent = 'Hear it';
 });
 
+$('#allVoicesChk').addEventListener('change', function(e){
+  settings.allVoices = e.target.checked; saveSettings();
+  loadBVoices();
+  renderVoiceOptions();
+});
+
 $('#sizeRange').addEventListener('input', function(e){
   settings.size = +e.target.value; saveSettings();
   document.documentElement.style.setProperty('--fs', settings.size + 'px');
@@ -1599,9 +1617,9 @@ $('#fixReview').addEventListener('click', function(){ renderFixList(); openSheet
 $('#fixClose').addEventListener('click', function(){ $('#fixNote').hidden = true; });
 $('#closeFix').addEventListener('click', closeSheets);
 
-$('#setBtn').addEventListener('click', function(){ renderSource(); refreshUsage(); $('#fixSummary').textContent = fixSummaryText(); openSheet('#sheet'); });
-$('#heroVoice').addEventListener('click', function(){ renderSource(); refreshUsage(); openSheet('#sheet'); });
-$('#noticeSettings').addEventListener('click', function(){ renderSource(); refreshUsage(); openSheet('#sheet'); });
+$('#setBtn').addEventListener('click', function(){ loadBVoices(); renderSource(); refreshUsage(); $('#fixSummary').textContent = fixSummaryText(); openSheet('#sheet'); });
+$('#heroVoice').addEventListener('click', function(){ loadBVoices(); renderSource(); refreshUsage(); openSheet('#sheet'); });
+$('#noticeSettings').addEventListener('click', function(){ loadBVoices(); renderSource(); refreshUsage(); openSheet('#sheet'); });
 $('#noticeBasic').addEventListener('click', function(){
   settings.source = 'basic'; saveSettings();
   $('#notice').hidden = true;
