@@ -110,7 +110,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,.s:focus-visible{o
 .sheet h2{font-family:"Literata",Georgia,serif; font-size:1.25rem; margin:0 0 1rem}
 .field{margin:0 0 1.15rem}
 .field label,.field .lab{display:block; font-weight:600; margin-bottom:.35rem}
-.field select,.field input[type=password],.field input[type=text]{width:100%; padding:.65rem .7rem; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--ink); font:inherit}
+.field select{width:100%; padding:.65rem .7rem; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--ink); font:inherit}
 .field input[type=range]{width:100%; accent-color:var(--accent)}
 .field small{display:block; color:var(--muted); margin-top:.3rem}
 .toggle{display:flex; align-items:flex-start; gap:.7rem; margin:0 0 1rem}
@@ -151,7 +151,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,.s:focus-visible{o
       <button class="btn primary" id="heroBtn" type="button">Choose a PDF</button>
       <button class="btn" id="heroVoice" type="button">Voice settings</button>
     </div>
-    <p class="hint">For natural voices that keep playing when you leave Safari, add a voice key in Voice settings.</p>
+    <p class="hint">Pick System default for instant reading, or the natural voice, which downloads once (about 90 MB, use Wi-Fi) and then works offline.</p>
     <div class="sample" aria-hidden="true">
       <span class="done">The Lord is my shepherd; I shall not want.</span>
       <span class="on">He maketh me to lie down in green pastures: he leadeth me beside the still waters.</span>
@@ -190,7 +190,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,.s:focus-visible{o
     <div class="notice" id="notice" hidden>
       <span id="noticeText"></span>
       <button class="btn small" id="noticeSettings" type="button">Voice settings</button>
-      <button class="btn small" id="noticeBasic" type="button">Use basic voice</button>
+      <button class="btn small" id="noticeSystem" type="button">Use system default</button>
     </div>
     <p class="status" id="status" aria-live="polite"></p>
     <div class="pager">
@@ -220,41 +220,34 @@ button:focus-visible,input:focus-visible,select:focus-visible,.s:focus-visible{o
     <h2>Voice settings</h2>
 
     <div class="field">
-      <label for="srcSel">Voice source</label>
+      <label for="srcSel">Voice</label>
       <select id="srcSel">
-        <option value="google">Google Cloud (Chirp 3 HD)</option>
-        <option value="eleven">ElevenLabs</option>
-        <option value="basic">Basic (this phone&rsquo;s own voice)</option>
+        <option value="system">System default (your phone&rsquo;s own voice)</option>
+        <option value="kokoro">Natural voice (downloads once)</option>
+        <option value="phone">Pick a specific phone voice</option>
       </select>
       <small id="srcHelp"></small>
+      <small id="engineNote"></small>
     </div>
 
-    <div class="field" id="keyBlock">
-      <label for="keyInput">API key</label>
+    <div class="field" id="voiceField">
       <div class="inline">
-        <input type="password" id="keyInput" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your key">
-        <button class="btn" id="keyBtn" type="button">Save</button>
-      </div>
-      <small id="keyStatus"></small>
-      <small>The key stays on this phone and is only sent to the voice service.</small>
-    </div>
-
-    <div class="field" id="modelRow" hidden>
-      <label for="modelSel">ElevenLabs model</label>
-      <select id="modelSel">
-        <option value="eleven_flash_v2_5">Flash (cheaper, fast)</option>
-        <option value="eleven_multilingual_v2">Multilingual v2 (richer, costs more)</option>
-      </select>
-    </div>
-
-    <div class="field">
-      <label for="voiceSel">Voice</label>
-      <div class="inline">
-        <select id="voiceSel"></select>
+        <select id="voiceSel" aria-label="Voice name"></select>
         <button class="btn" id="testBtn" type="button">Hear it</button>
       </div>
       <small id="voiceHelp"></small>
     </div>
+
+    <div class="field" id="aheadRow" hidden>
+      <label for="aheadRange">Work ahead: <span id="aheadVal">10</span> sentences</label>
+      <input type="range" id="aheadRange" min="2" max="30" step="1" value="10">
+      <small>The natural voice prepares upcoming sentences while you listen. Raise this on a slow phone so it has a bigger head start.</small>
+    </div>
+
+    <label class="toggle" id="gpuRow" hidden>
+      <input type="checkbox" id="gpuChk">
+      <span><b>Try the graphics chip</b><small>Needs a larger download (about 330 MB). It didn&rsquo;t help on some phones, so only use it if you want to test.</small></span>
+    </label>
 
     <label class="toggle" id="allVoicesRow" hidden>
       <input type="checkbox" id="allVoicesChk">
@@ -271,7 +264,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,.s:focus-visible{o
     </label>
     <label class="toggle">
       <input type="checkbox" id="awakeChk">
-      <span><b>Keep screen on while reading</b><small>Optional. Natural voices keep playing with the screen off.</small></span>
+      <span><b>Keep screen on while reading</b><small>Optional. The natural voice keeps playing with the screen off.</small></span>
     </label>
 
     <div class="sub">
@@ -281,13 +274,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,.s:focus-visible{o
         <small id="fixSummary">Open a PDF to see what was checked.</small>
       </div>
       <div class="field">
-        <span class="lab">Usage</span>
-        <small id="usage"></small>
-      </div>
-      <div class="field">
         <span class="lab">Saved audio</span>
         <button class="btn" id="clearAudio" type="button">Clear saved audio</button>
-        <small id="audioInfo">Audio you have already heard is saved on this phone, so replaying it costs nothing.</small>
+        <small id="audioInfo">The natural voice saves what it has already prepared, so replaying is instant.</small>
       </div>
     </div>
 
@@ -304,15 +293,75 @@ button:focus-visible,input:focus-visible,select:focus-visible,.s:focus-visible{o
   </div>
 </div>
 
+<!-- Natural voice engine. Runs in a background thread so the page stays smooth. -->
+<script type="text/plain" id="workerSrc">
+import { KokoroTTS } from "__KOKORO_URL__";
+var tts = null, cancelUpTo = 0, chain = Promise.resolve();
+function post(m, t){ self.postMessage(m, t || []); }
+async function load(device, dtype){
+  tts = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
+    dtype: dtype,
+    device: device,
+    progress_callback: function(p){
+      if(p && p.status === 'progress' && p.total){
+        post({ type:'progress', file:p.file, loaded:p.loaded, total:p.total });
+      }
+    }
+  });
+}
+self.onmessage = function(e){
+  var m = e.data;
+  if(m.type === 'cancel'){ cancelUpTo = Math.max(cancelUpTo, m.upTo); return; }
+  chain = chain.then(function(){ return handle(m); }).catch(function(){});
+};
+async function handle(m){
+  if(m.type === 'init'){
+    try{
+      try{
+        await load(m.device, m.dtype);
+        post({ type:'ready', device:m.device });
+      }catch(err){
+        if(m.device === 'webgpu'){
+          await load('wasm', 'q8');
+          post({ type:'ready', device:'wasm' });
+        } else { throw err; }
+      }
+    }catch(err){
+      post({ type:'error', msg:String((err && err.message) || err) });
+    }
+  } else if(m.type === 'gen'){
+    if(m.id <= cancelUpTo){ post({ type:'skipped', id:m.id }); return; }
+    try{
+      var out = await tts.generate(m.text, { voice:m.voice, speed:1 });
+      var copy = new Float32Array(out.audio);
+      post({ type:'audio', id:m.id, audio:copy, sr:out.sampling_rate || 24000 }, [copy.buffer]);
+    }catch(err){
+      post({ type:'genError', id:m.id, msg:String((err && err.message) || err) });
+    }
+  }
+}
+</script>
+
 <script>
 (function(){
 'use strict';
 
+var KOKORO_URL = 'https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm';
 var DICT_URL = 'https://cdn.jsdelivr.net/npm/word-list@4.1.0/words.txt';
 var SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=';
-var MAXC = 500;       // characters per audio chunk
-var AHEAD = 3;        // chunks prepared ahead of the one playing
-var GOOGLE_FALLBACK = ['Aoede:woman','Kore:woman','Leda:woman','Zephyr:woman','Despina:woman','Sulafat:woman','Charon:man','Puck:man','Fenrir:man','Orus:man','Achird:man','Algenib:man'];
+var MAXC = 200;       // characters per audio chunk (keeps each request small and quick)
+var KVOICES = [
+  ['af_heart','Heart, US woman'],
+  ['af_bella','Bella, US woman'],
+  ['af_nicole','Nicole, US woman'],
+  ['af_sarah','Sarah, US woman'],
+  ['af_aoede','Aoede, US woman'],
+  ['am_fenrir','Fenrir, US man'],
+  ['am_michael','Michael, US man'],
+  ['bm_george','George, British man'],
+  ['bm_fable','Fable, British man'],
+  ['bf_lily','Lily, British woman']
+];
 
 /* ---------- helpers ---------- */
 var $ = function(s){ return document.querySelector(s); };
@@ -322,12 +371,17 @@ var store = {
 };
 var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-var settings = Object.assign({ speed:1, size:20, skip:true, awake:false, source:'basic', model:'eleven_flash_v2_5', allVoices:false }, store.get('lectern3:settings', {}));
-settings.keys = Object.assign({ google:'', eleven:'' }, settings.keys || {});
-settings.voices = Object.assign({ google:'en-US-Chirp3-HD-Aoede', eleven:'', basic:'' }, settings.voices || {});
-function saveSettings(){ store.set('lectern3:settings', settings); }
+var old = store.get('lectern3:settings', {});
+var settings = Object.assign({
+  speed: old.speed || 1, size: old.size || 20, skip: old.skip !== false, awake: false,
+  source: 'system', allVoices: !!old.allVoices, gpu: false, ahead: 10,
+  kvoice: 'af_heart', pvoice: (old.voices && old.voices.basic) || ''
+}, store.get('lectern4:settings', {}));
+if(['system','kokoro','phone'].indexOf(settings.source) < 0) settings.source = 'system';
+function saveSettings(){ store.set('lectern4:settings', settings); }
 function fmtSpeed(s){ return (Math.round(s * 100) / 100) + 'x'; }
 function fmtNum(n){ return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+function isNatural(){ return settings.source === 'kokoro'; }
 
 /* ---------- state ---------- */
 var raw = [], fixed = [], pages = [];
@@ -429,7 +483,6 @@ function isWord(w){
   return (corpus.get(lw) || 0) >= 2;
 }
 
-// the usual ligatures come first; the rarer ones count only when none of the usual ones make a word
 function validLigs(o){
   var v = COMMON.filter(function(g){ return isWord(o.l + g + o.r); });
   if(v.length) return v;
@@ -496,28 +549,28 @@ function repairLine(t){
   var out = '', last = 0;
   os.forEach(function(o){
     if(o.i < last) return;
-    var rep = null, ov = overrides[o.s];
-    if(ov === '__keep'){ rep = null; }
-    else if(ov === '__remove'){ rep = ''; }
-    else if(ov){ rep = ov; }
+    var rp = null, ov = overrides[o.s];
+    if(ov === '__keep'){ rp = null; }
+    else if(ov === '__remove'){ rp = ''; }
+    else if(ov){ rp = ov; }
     else {
       var m = mapping[o.s];
-      if(m && (o.strict || isWord(o.l + m + o.r))) rep = m;
-      else { var v = validLigs(o); if(v.length) rep = v[0]; }
+      if(m && (o.strict || isWord(o.l + m + o.r))) rp = m;
+      else { var v = validLigs(o); if(v.length) rp = v[0]; }
     }
     var ex = o.l + o.s + o.r;
-    if(rep === null){
+    if(rp === null){
       if(LIKELY.test(o.s) || ov === '__keep'){
         var e = report.syms[o.s] || (report.syms[o.s] = { count:0, ex:ex, to:'__keep' });
         e.count++;
       }
       return;
     }
-    out += t.slice(last, o.i) + o.l + rep + o.r;
+    out += t.slice(last, o.i) + o.l + rp + o.r;
     last = o.i + o.len;
-    var f = report.syms[o.s] || (report.syms[o.s] = { count:0, ex:ex + ' \u2192 ' + o.l + rep + o.r, to:rep });
+    var f = report.syms[o.s] || (report.syms[o.s] = { count:0, ex:ex + ' \u2192 ' + o.l + rp + o.r, to:rp });
     f.count++;
-    if(f.to === '__keep'){ f.to = rep; f.ex = ex + ' \u2192 ' + o.l + rep + o.r; }
+    if(f.to === '__keep'){ f.to = rp; f.ex = ex + ' \u2192 ' + o.l + rp + o.r; }
     report.total++;
   });
   return out + t.slice(last);
@@ -686,7 +739,7 @@ function nextPos(q){
   return n === -1 ? null : { p:n, k:0 };
 }
 
-/* audio chunks: several sentences per request for smoother speech and fewer hand-offs */
+/* audio chunks: one or two sentences per request keeps each wait short */
 function planChunks(p){
   var pg = pages[p];
   if(pg.chunks) return pg.chunks;
@@ -768,8 +821,6 @@ function render(){
 var ICON_PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
 var ICON_PAUSE = '<svg viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
 
-function setStatus(t){ $('#status').textContent = t || ''; }
-
 function updateBar(){
   $('#pageLabel').textContent = 'Page ' + (pos.p + 1) + ' of ' + pages.length;
   $('#pageRange').value = pos.p + 1;
@@ -778,8 +829,7 @@ function updateBar(){
   pb.setAttribute('aria-label', playing ? 'Pause' : 'Play');
   pb.classList.toggle('busy', playing && busy);
   $('#speedBtn').textContent = fmtSpeed(settings.speed);
-  if(playing && busy && settings.source !== 'basic') setStatus('Preparing the voice\u2026');
-  else if(!playing || !busy) { if($('#status').textContent === 'Preparing the voice\u2026') setStatus(''); }
+  refreshStatus();
   if('mediaSession' in navigator){ try{ navigator.mediaSession.playbackState = playing ? 'playing' : 'paused'; }catch(e){} }
 }
 
@@ -799,25 +849,7 @@ function highlight(scroll){
 
 function savePos(){ if(docKey) store.set(docKey, { p:pos.p, k:pos.k }); }
 
-/* ---------- usage counter ---------- */
-function monthKey(){ var d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1); }
-function addUsage(n){
-  var u = store.get('lectern3:usage', {});
-  if(u.month !== monthKey()) u = { month:monthKey() };
-  u[settings.source] = (u[settings.source] || 0) + n;
-  store.set('lectern3:usage', u);
-  refreshUsage();
-}
-function refreshUsage(){
-  var u = store.get('lectern3:usage', {});
-  if(u.month !== monthKey()) u = {};
-  var parts = [];
-  if(u.google) parts.push(fmtNum(u.google) + ' characters sent to Google this month');
-  if(u.eleven) parts.push(fmtNum(u.eleven) + ' characters sent to ElevenLabs this month');
-  $('#usage').textContent = parts.length ? parts.join('. ') + '.' : 'Nothing sent to a voice service yet this month.';
-}
-
-/* ---------- saved audio (IndexedDB) ---------- */
+/* ---------- saved audio (IndexedDB) for the natural voice ---------- */
 var idbP = null;
 function idb(){
   if(!idbP) idbP = new Promise(function(res){
@@ -854,141 +886,186 @@ async function idbClear(){
     }catch(e){ res(); }
   });
 }
+async function trimAudioCache(){
+  try{
+    if(navigator.storage && navigator.storage.estimate){
+      var est = await navigator.storage.estimate();
+      if(est && est.usage && est.usage > 600 * 1024 * 1024) await idbClear();
+    }
+  }catch(e){}
+}
+async function refreshAudioInfo(){
+  var t = 'The natural voice saves what it has already prepared, so replaying is instant.';
+  try{
+    if(navigator.storage && navigator.storage.estimate){
+      var est = await navigator.storage.estimate();
+      if(est && est.usage != null) t += ' Lectern is using about ' + Math.round(est.usage / 1048576) + ' MB on this phone.';
+    }
+  }catch(e){}
+  $('#audioInfo').textContent = t;
+}
 function hashStr(s){
   var h = 2166136261;
   for(var i=0;i<s.length;i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
   return (h >>> 0).toString(36) + s.length.toString(36);
 }
 
-/* ---------- voice services ---------- */
-function httpError(r, detail){
-  var e = new Error('http ' + r.status);
-  e.status = r.status;
-  e.detail = detail || '';
-  return e;
-}
-async function readDetail(r){
-  try{
-    var j = await r.json();
-    var m = (j.error && j.error.message) || (j.detail && (j.detail.message || j.detail)) || j.message || '';
-    return String(m).slice(0, 160);
-  }catch(e){ return ''; }
-}
-function b64ToBlob(b64, type){
-  var bin = atob(b64), len = bin.length, bytes = new Uint8Array(len);
-  for(var i=0;i<len;i++) bytes[i] = bin.charCodeAt(i);
-  return new Blob([bytes], { type:type });
-}
-function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+/* ---------- natural voice (runs in a background thread) ---------- */
+var worker = null, ttsState = 'idle';   // idle | loading | ready | error
+var readyPromise = null, readyRes = null, readyRej = null;
+var dl = {};                            // download progress per file
+var jobId = 0, jobs = new Map();
 
-async function synthOnce(text){
-  var src = settings.source, key = settings.keys[src];
-  if(!key){ var ke = new Error('nokey'); ke.status = 'nokey'; throw ke; }
-  if(src === 'google'){
-    var name = settings.voices.google || 'en-US-Chirp3-HD-Aoede';
-    var lang = name.split('-').slice(0, 2).join('-');
-    var r = await fetch('https://texttospeech.googleapis.com/v1/text:synthesize?key=' + encodeURIComponent(key), {
-      method:'POST',
-      headers:{ 'Content-Type':'application/json' },
-      body:JSON.stringify({ input:{ text:text }, voice:{ languageCode:lang, name:name }, audioConfig:{ audioEncoding:'MP3' } })
-    });
-    if(!r.ok) throw httpError(r, await readDetail(r));
-    var j = await r.json();
-    return b64ToBlob(j.audioContent, 'audio/mpeg');
+function resetWorker(){
+  if(worker){ try{ worker.terminate(); }catch(e){} }
+  worker = null; ttsState = 'idle'; dl = {};
+  jobs.forEach(function(j){ j.reject(new Error('reset')); });
+  jobs.clear();
+  mem.clear(); doneKeys.clear();
+}
+
+function ensureWorker(){
+  if(worker || !isNatural()) return;
+  ttsState = 'loading';
+  dl = {};
+  readyPromise = new Promise(function(res, rej){ readyRes = res; readyRej = rej; });
+  readyPromise.catch(function(){});
+  try{
+    var src = $('#workerSrc').textContent.replace('__KOKORO_URL__', KOKORO_URL);
+    var url = URL.createObjectURL(new Blob([src], { type:'text/javascript' }));
+    worker = new Worker(url, { type:'module' });
+  }catch(e){
+    voiceFailed('This browser can\u2019t run the natural voice.');
+    return;
   }
-  if(src === 'eleven'){
-    var vid = settings.voices.eleven;
-    if(!vid){ var ve = new Error('novoice'); ve.status = 'novoice'; throw ve; }
-    var r2 = await fetch('https://api.elevenlabs.io/v1/text-to-speech/' + encodeURIComponent(vid) + '?output_format=mp3_44100_64', {
-      method:'POST',
-      headers:{ 'xi-api-key':key, 'Content-Type':'application/json', 'Accept':'audio/mpeg' },
-      body:JSON.stringify({ text:text, model_id:settings.model })
-    });
-    if(!r2.ok) throw httpError(r2, await readDetail(r2));
-    return await r2.blob();
+  worker.onmessage = onWorkerMessage;
+  worker.onerror = function(){ voiceFailed('The natural voice couldn\u2019t load. Check your connection and try again.'); };
+  var gpu = !!(settings.gpu && navigator.gpu);
+  worker.postMessage({ type:'init', device: gpu ? 'webgpu' : 'wasm', dtype: gpu ? 'fp32' : 'q8' });
+  refreshStatus();
+}
+
+function onWorkerMessage(e){
+  var m = e.data;
+  if(m.type === 'progress'){
+    dl[m.file] = { loaded:m.loaded, total:m.total };
+    refreshStatus();
+  } else if(m.type === 'ready'){
+    ttsState = 'ready';
+    if(readyRes) readyRes();
+    refreshStatus();
+  } else if(m.type === 'error'){
+    voiceFailed('The natural voice couldn\u2019t start on this device.');
+  } else if(m.type === 'audio'){
+    var j = jobs.get(m.id);
+    if(j){ jobs.delete(m.id); j.resolve({ audio:m.audio, sr:m.sr }); }
+  } else if(m.type === 'skipped'){
+    var s = jobs.get(m.id);
+    if(s){ jobs.delete(m.id); s.reject(new Error('skipped')); }
+  } else if(m.type === 'genError'){
+    var g = jobs.get(m.id);
+    if(g){ jobs.delete(m.id); g.reject(new Error(m.msg || 'generation failed')); }
   }
-  throw new Error('no source');
+}
+
+function voiceFailed(msg){
+  ttsState = 'error';
+  if(readyRej) readyRej(new Error(msg));
+  jobs.forEach(function(j){ j.reject(new Error(msg)); });
+  jobs.clear();
+  showNotice(msg);
+  if(playing){ stopLoop(); playing = false; busy = false; releaseWake(); }
+  updateBar();
+}
+
+function genAudio(text){
+  ensureWorker();
+  return new Promise(function(resolve, reject){
+    var id = ++jobId;
+    jobs.set(id, { resolve:resolve, reject:reject });
+    readyPromise.then(function(){
+      if(!worker || !jobs.has(id)) return;
+      worker.postMessage({ type:'gen', id:id, text:text, voice:settings.kvoice });
+    }, function(err){ if(jobs.has(id)){ jobs.delete(id); reject(err); } });
+  });
+}
+
+function invalidateQueue(){
+  if(worker) worker.postMessage({ type:'cancel', upTo:jobId });
+}
+
+function trimSilence(f, sr){
+  var n = f.length, a = 0, b = n - 1, th = 0.008;
+  while(a < n && Math.abs(f[a]) < th) a++;
+  while(b > a && Math.abs(f[b]) < th) b--;
+  var pad = Math.round(sr * 0.06);
+  a = Math.max(0, a - pad); b = Math.min(n - 1, b + pad);
+  if(b - a < sr * 0.2) return f;
+  return f.subarray(a, b + 1);
+}
+
+function floatToWav(f32, sr){
+  var f = trimSilence(f32, sr);
+  var n = f.length, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  function w(o, s){ for(var i=0;i<s.length;i++) v.setUint8(o + i, s.charCodeAt(i)); }
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, 'data'); v.setUint32(40, n * 2, true);
+  for(var i=0;i<n;i++){
+    var s = Math.max(-1, Math.min(1, f[i]));
+    v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return new Blob([buf], { type:'audio/wav' });
 }
 
 async function synth(text){
-  var tries = 0;
-  while(true){
-    try{ return await synthOnce(text); }
-    catch(err){
-      tries++;
-      var retry = err && (err.status === 429 || (typeof err.status === 'number' && err.status >= 500));
-      if(!retry || tries > 2) throw err;
-      await sleep(900 * tries);
-    }
-  }
+  var r = await genAudio(text);
+  return floatToWav(r.audio, r.sr);
 }
 
-async function loadVoiceList(src){
-  var key = settings.keys[src];
-  if(src === 'google'){
-    var r = await fetch('https://texttospeech.googleapis.com/v1/voices?languageCode=en-US&key=' + encodeURIComponent(key));
-    if(!r.ok) throw httpError(r, await readDetail(r));
-    var j = await r.json();
-    var list = (j.voices || []).filter(function(v){ return /Chirp3-HD/.test(v.name); }).map(function(v){
-      var short = v.name.split('-').pop();
-      return { id:v.name, label:short + ', ' + (v.ssmlGender === 'MALE' ? 'man' : 'woman') };
-    });
-    list.sort(function(a,b){ return a.label.localeCompare(b.label); });
-    return list;
-  }
-  if(src === 'eleven'){
-    var r2 = await fetch('https://api.elevenlabs.io/v1/voices', { headers:{ 'xi-api-key':key } });
-    if(!r2.ok) throw httpError(r2, await readDetail(r2));
-    var j2 = await r2.json();
-    return (j2.voices || []).map(function(v){
-      var lb = v.labels || {};
-      var bits = [lb.gender, lb.accent, lb.age].filter(Boolean).join(', ');
-      return { id:v.voice_id, label:v.name + (bits ? ' (' + bits + ')' : '') };
-    });
-  }
-  return [];
-}
-
-function errorText(err){
-  if(!err) return 'The voice service had a problem.';
-  if(err.status === 'nokey') return 'Add your voice key in Voice settings to use this voice.';
-  if(err.status === 'novoice') return 'Pick a voice in Voice settings.';
-  if(err.status === 400 || err.status === 401 || err.status === 403){
-    return 'The voice service turned the request down. Check your key and that the service is switched on.' + (err.detail ? ' (' + err.detail + ')' : '');
-  }
-  if(err.status === 429) return 'You have hit the voice service\u2019s limit for now. Try again in a bit.';
-  if(typeof err.status === 'number') return 'The voice service had a problem (' + err.status + ').' + (err.detail ? ' ' + err.detail : '');
-  return 'Couldn\u2019t reach the voice service. Check your connection and the key\u2019s restrictions.';
-}
-
-/* ---------- audio cache ---------- */
+/* audio cache and work-ahead */
 var mem = new Map();
-function audioKey(c){
-  return hashStr(settings.source + '|' + (settings.voices[settings.source] || '') + '|' + (settings.source === 'eleven' ? settings.model : '') + '|' + c.text);
-}
+var doneKeys = new Set();
+function audioKey(c){ return hashStr('k1|' + settings.kvoice + '|' + c.text); }
+
 function getAudio(c){
   var key = audioKey(c);
   if(mem.has(key)) return mem.get(key);
   var pr = (async function(){
     var b = await idbGet(key);
-    if(b) return b;
-    b = await synth(c.text);
-    addUsage(c.text.length);
-    idbPut(key, b);
+    if(!b){
+      b = await synth(c.text);
+      idbPut(key, b);
+    }
+    doneKeys.add(key);
+    refreshStatus();
     return b;
   })();
   mem.set(key, pr);
   pr.catch(function(){ if(mem.get(key) === pr) mem.delete(key); });
-  while(mem.size > 8){ mem.delete(mem.keys().next().value); }
+  while(mem.size > settings.ahead + 12){ mem.delete(mem.keys().next().value); }
   return pr;
 }
+
 function prefetch(c){
   var n = c;
-  for(var i=0;i<AHEAD;i++){
+  for(var i=0;i<settings.ahead;i++){
     n = nextChunk(n);
     if(!n) break;
     getAudio(n).catch(function(){});
   }
+}
+
+function readyAhead(){
+  if(!curChunk) return 0;
+  var n = curChunk, count = 0;
+  for(var i=0;i<settings.ahead;i++){
+    n = nextChunk(n);
+    if(!n) break;
+    if(doneKeys.has(audioKey(n)) && mem.has(audioKey(n))) count++; else break;
+  }
+  return count;
 }
 
 /* ---------- playback ---------- */
@@ -1041,7 +1118,7 @@ function playBlob(blob, c, startK){
       endRes = null; res(false);
       if(e && e.name === 'NotAllowedError'){
         playing = false; busy = false; updateBar();
-        setStatus('Tap play to continue.');
+        $('#status').textContent = 'Tap play to continue.';
       } else if(!(e && e.name === 'AbortError')){
         audioFailed(e);
       }
@@ -1080,10 +1157,12 @@ function speakBasic(text){
     try{ speechSynthesis.cancel(); }catch(e){}
     var u = new SpeechSynthesisUtterance(text);
     u.rate = Math.min(settings.speed, 2);
-    var bv = null, id = settings.voices.basic;
-    for(var i=0;i<bvoices.length;i++){ if(bvoices[i].voiceURI === id){ bv = bvoices[i]; break; } }
-    if(!bv) bv = bvoices[0] || null;
-    if(bv){ u.voice = bv; u.lang = bv.lang; } else { u.lang = 'en-US'; }
+    var bv = null;
+    if(settings.source === 'phone'){
+      for(var i=0;i<bvoices.length;i++){ if(bvoices[i].voiceURI === settings.pvoice){ bv = bvoices[i]; break; } }
+      if(!bv) bv = bvoices[0] || null;
+    }
+    if(bv){ u.voice = bv; u.lang = bv.lang; } else { u.lang = 'en-US'; }   // system default: no voice chosen, Safari decides
     basicRes = res;
     u.onend = function(){ if(basicRes === res){ basicRes = null; res(true); } };
     u.onerror = function(e){
@@ -1103,6 +1182,7 @@ function stopLoop(){
 }
 
 function startLoop(){
+  if(isNatural()) ensureWorker();
   var my = ++loopToken;
   runLoop(my);
 }
@@ -1116,7 +1196,7 @@ function audioFailed(err){
   stopLoop();
   playing = false; busy = false;
   releaseWake();
-  showNotice(errorText(err));
+  showNotice('The natural voice hit a problem' + (err && err.message && err.message !== 'audio' ? ' (' + String(err.message).slice(0, 80) + ')' : '') + '. Try again, or use the system default.');
   updateBar();
 }
 
@@ -1131,7 +1211,7 @@ async function runLoop(my){
         goPage(n, 0, true);
         continue;
       }
-      if(settings.source === 'basic'){
+      if(!isNatural()){
         highlight(true);
         var okB = await speakBasic(pg.flat[pos.k]);
         if(my !== loopToken || !okB) return;
@@ -1143,11 +1223,14 @@ async function runLoop(my){
       var c = chunkAt(pos.p, pos.k);
       busy = true; updateBar();
       var cur = getAudio(c);
+      curChunk = c;
       prefetch(c);
       var blob;
       try{ blob = await cur; }
       catch(err){
         if(my !== loopToken) return;
+        if(err && err.message === 'skipped'){ continue; }
+        if(ttsState === 'error') return;
         audioFailed(err);
         return;
       }
@@ -1177,14 +1260,14 @@ function finishAll(){
 function play(){
   if(!pages.length) return;
   unlockAudio();
-  if(settings.source === 'basic' && !('speechSynthesis' in window)){
+  if(!isNatural() && !('speechSynthesis' in window)){
     showMessage('Speech isn\u2019t available', 'This browser can\u2019t read text aloud.');
     return;
   }
   $('#notice').hidden = true;
   playing = true;
   requestWake();
-  if(settings.source !== 'basic' && loopAlive && endRes && audioEl.paused){
+  if(isNatural() && loopAlive && endRes && audioEl.paused){
     audioEl.play();
     updateBar();
     return;
@@ -1197,7 +1280,7 @@ function play(){
 function pause(){
   playing = false;
   releaseWake();
-  if(settings.source !== 'basic' && loopAlive && endRes){
+  if(isNatural() && loopAlive && endRes){
     audioEl.pause();
   } else {
     stopLoop();
@@ -1219,6 +1302,7 @@ function goPage(p, k, fromLoop){
 }
 
 function afterJump(){
+  invalidateQueue();
   if(playing){ stopLoop(); startLoop(); }
   else { stopLoop(); }
   updateBar();
@@ -1241,6 +1325,37 @@ function stepSentence(dir){
     if(b === -1) return;
     goPage(b, Math.max(0, pages[b].flat.length - 1));
   }
+}
+
+/* ---------- status line ---------- */
+function naturalNote(){
+  if(ttsState === 'loading'){
+    var best = null;
+    Object.keys(dl).forEach(function(f){ if(!best || dl[f].total > best.total) best = dl[f]; });
+    if(best && best.loaded < best.total){
+      return 'Downloading the voice, ' + Math.round(best.loaded / best.total * 100) + '%. First time only.';
+    }
+    return 'Starting the voice\u2026';
+  }
+  if(ttsState === 'error') return 'The natural voice isn\u2019t available on this device right now.';
+  if(ttsState === 'ready') return 'The natural voice is ready.';
+  return 'The voice downloads the first time you use it (about 90 MB).';
+}
+
+function refreshStatus(){
+  var s = '';
+  if(isNatural()){
+    if(ttsState === 'loading') s = naturalNote();
+    else if(playing && busy) s = 'Preparing the next sentence\u2026';
+    else if(playing && ttsState === 'ready' && curChunk && nextChunk(curChunk)){
+      var n = readyAhead();
+      s = n + ' section' + (n === 1 ? '' : 's') + ' ready ahead';
+    }
+    $('#engineNote').textContent = naturalNote();
+  } else {
+    $('#engineNote').textContent = '';
+  }
+  if($('#status').textContent !== 'Tap play to continue.' || s) $('#status').textContent = s;
 }
 
 /* ---------- wake lock and lock screen controls ---------- */
@@ -1269,7 +1384,7 @@ if('mediaSession' in navigator){
 async function loadFile(file){
   if(!file) return;
   stopLoop(); playing = false; releaseWake();
-  mem.clear();
+  mem.clear(); doneKeys.clear();
   $('#docname').hidden = true; $('#brand').hidden = false;
   $('#notice').hidden = true;
   show('loading');
@@ -1314,6 +1429,8 @@ async function loadFile(file){
     if('mediaSession' in navigator && window.MediaMetadata){
       try{ navigator.mediaSession.metadata = new MediaMetadata({ title:docTitle, artist:'Lectern' }); }catch(e){}
     }
+    if(isNatural()) ensureWorker();
+    trimAudioCache();
   }catch(err){
     if(err && err.name === 'PasswordException'){
       showMessage('This PDF is password protected', 'Remove the password in another app, then open it again.');
@@ -1374,7 +1491,6 @@ function renderFixList(){
     sy.textContent = symLabel(s);
     var what = document.createElement('div');
     what.className = 'what';
-    what.innerHTML = '';
     var b = document.createElement('span');
     b.textContent = r.count + ' time' + (r.count === 1 ? '' : 's');
     var sm = document.createElement('small');
@@ -1402,7 +1518,7 @@ function renderFixList(){
 function applyOverrides(){
   var keepP = pos.p;
   stopLoop(); playing = false; releaseWake();
-  mem.clear();
+  mem.clear(); doneKeys.clear(); invalidateQueue();
   repairAll();
   buildAll();
   var n = nextPageWithText(keepP);
@@ -1421,10 +1537,7 @@ function closeSheets(){ $('#scrim').hidden = true; $('#sheet').hidden = true; $(
 /* ---------- voice settings UI ---------- */
 var vsel = $('#voiceSel');
 var bvoices = [], bvoicesTotal = 0;
-var voiceLists = {
-  google: store.get('lectern3:voices:google', null),
-  eleven: store.get('lectern3:voices:eleven', null)
-};
+var NOVELTY = /^(albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|fred|junior|kathy|ralph)\b/i;
 
 function loadBVoices(){
   if(!('speechSynthesis' in window)) return;
@@ -1438,7 +1551,6 @@ function loadBVoices(){
     if(x.localService) s += 1;
     return s;
   }
-  var NOVELTY = /^(albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|fred|junior|kathy|ralph)\b/i;
   bvoicesTotal = v.length;
   var all = Array.prototype.slice.call(v);
   if(!settings.allVoices){
@@ -1447,7 +1559,7 @@ function loadBVoices(){
     if(same.length) all = same;
   }
   bvoices = all.sort(function(a,b){ return score(b) - score(a) || a.name.localeCompare(b.name); });
-  if(settings.source === 'basic') renderVoiceOptions();
+  if(settings.source === 'phone') renderVoiceOptions();
 }
 if('speechSynthesis' in window){
   loadBVoices();
@@ -1456,55 +1568,49 @@ if('speechSynthesis' in window){
   var vpoll = setInterval(function(){ if(bvoices.length || ++vt > 10){ clearInterval(vpoll); } else { loadBVoices(); } }, 300);
 }
 
-function currentVoiceList(){
-  var src = settings.source;
-  if(src === 'basic'){
-    return bvoices.map(function(x){ return { id:x.voiceURI, label:x.name + ' (' + x.lang + ')' }; });
-  }
-  if(voiceLists[src] && voiceLists[src].length) return voiceLists[src];
-  if(src === 'google'){
-    return GOOGLE_FALLBACK.map(function(s){
-      var p = s.split(':');
-      return { id:'en-US-Chirp3-HD-' + p[0], label:p[0] + ', ' + p[1] };
-    });
-  }
-  return [];
-}
-
 function renderVoiceOptions(){
   var src = settings.source;
-  var list = currentVoiceList();
+  vsel.hidden = src === 'system';
   vsel.innerHTML = '';
+  var list = [];
+  if(src === 'kokoro') list = KVOICES.map(function(v){ return { id:v[0], label:v[1] }; });
+  if(src === 'phone') list = bvoices.map(function(x){ return { id:x.voiceURI, label:x.name + ' (' + x.lang + ')' }; });
   list.forEach(function(v){
     var o = document.createElement('option');
     o.value = v.id; o.textContent = v.label;
     vsel.appendChild(o);
   });
-  var cur = settings.voices[src];
-  var has = list.some(function(v){ return v.id === cur; });
-  if(list.length){
-    vsel.value = has ? cur : list[0].id;
-    settings.voices[src] = vsel.value;
+  if(src === 'kokoro'){
+    var hasK = list.some(function(v){ return v.id === settings.kvoice; });
+    vsel.value = hasK ? settings.kvoice : list[0].id;
+    settings.kvoice = vsel.value;
+  } else if(src === 'phone' && list.length){
+    var hasP = list.some(function(v){ return v.id === settings.pvoice; });
+    vsel.value = hasP ? settings.pvoice : list[0].id;
+    settings.pvoice = vsel.value;
   }
   $('#voiceHelp').textContent =
-    src === 'basic' ? 'Your browser is sharing ' + bvoicesTotal + ' voice' + (bvoicesTotal === 1 ? '' : 's') + ' with Lectern. After you download a voice, fully close Safari and reopen this page. On iPhone, download voices under Settings, Accessibility, Read & Speak, Voices.' :
-    (src === 'eleven' && !(voiceLists.eleven && voiceLists.eleven.length) ? 'Save your key to load your ElevenLabs voices.' : '');
+    src === 'system' ? 'No voice is picked, so Safari uses its own default English voice.' :
+    src === 'kokoro' ? 'Heart and Bella are the most lifelike.' :
+    'Your browser is sharing ' + bvoicesTotal + ' voice' + (bvoicesTotal === 1 ? '' : 's') + ' with Lectern. After you download a voice, fully close Safari and reopen this page. Voices that aren\u2019t downloaded play as the default voice.';
 }
 
 function renderSource(){
   var src = settings.source;
   $('#srcSel').value = src;
-  $('#keyBlock').hidden = src === 'basic';
-  $('#modelRow').hidden = src !== 'eleven';
-  $('#allVoicesRow').hidden = src !== 'basic';
+  $('#aheadRow').hidden = src !== 'kokoro';
+  $('#gpuRow').hidden = !(src === 'kokoro' && navigator.gpu);
+  $('#allVoicesRow').hidden = src !== 'phone';
   $('#allVoicesChk').checked = !!settings.allVoices;
-  $('#keyInput').value = src === 'basic' ? '' : (settings.keys[src] || '');
-  $('#keyStatus').textContent = '';
+  $('#gpuChk').checked = !!settings.gpu;
+  $('#aheadRange').value = settings.ahead;
+  $('#aheadVal').textContent = settings.ahead;
   $('#srcHelp').textContent =
-    src === 'google' ? 'Lifelike voices. Needs a Google Cloud key with the Text-to-Speech API on. Chirp 3 HD includes 1 million free characters a month, then is billed.' :
-    src === 'eleven' ? 'Very lifelike voices. Needs an ElevenLabs key. The free plan is small, so heavy listening needs a paid plan.' :
-    'Works without any setup, but it stops when you leave Safari or lock the phone.';
+    src === 'system' ? 'Works instantly with no download. It stops when you leave Safari or lock the phone.' :
+    src === 'kokoro' ? 'A lifelike voice that runs on your phone. It keeps playing when you leave Safari, but it can be slow to prepare on some phones.' :
+    'Choose from the voices your phone shares with Safari. It stops when you leave Safari or lock the phone.';
   renderVoiceOptions();
+  refreshStatus();
 }
 
 function restartIfPlaying(){
@@ -1516,38 +1622,22 @@ $('#srcSel').addEventListener('change', function(e){
   stopLoop(); playing = false; updateBar();
   settings.source = e.target.value; saveSettings();
   $('#notice').hidden = true;
-  mem.clear();
+  mem.clear(); doneKeys.clear(); invalidateQueue();
+  if(isNatural()){
+    if(ttsState === 'error') resetWorker();
+    ensureWorker();
+  }
   renderSource();
   if(was) play();
 });
 
-$('#keyBtn').addEventListener('click', async function(){
-  var src = settings.source;
-  var key = $('#keyInput').value.trim();
-  settings.keys[src] = key; saveSettings();
-  var st = $('#keyStatus');
-  if(!key){ st.textContent = 'Key removed.'; return; }
-  st.textContent = 'Checking the key\u2026';
-  try{
-    var list = await loadVoiceList(src);
-    if(list.length){
-      voiceLists[src] = list;
-      store.set('lectern3:voices:' + src, list);
-    }
-    renderVoiceOptions();
-    st.textContent = list.length ? 'Key works. ' + list.length + ' voices loaded.' : 'Key saved, but no voices came back.';
-    $('#notice').hidden = true;
-  }catch(err){
-    st.textContent = errorText(err);
-  }
-});
-
 vsel.addEventListener('change', function(e){
-  settings.voices[settings.source] = e.target.value; saveSettings();
-  restartIfPlaying();
-});
-$('#modelSel').addEventListener('change', function(e){
-  settings.model = e.target.value; saveSettings();
+  if(settings.source === 'kokoro'){
+    settings.kvoice = e.target.value; saveSettings();
+    mem.clear(); doneKeys.clear(); invalidateQueue();
+  } else {
+    settings.pvoice = e.target.value; saveSettings();
+  }
   restartIfPlaying();
 });
 
@@ -1555,15 +1645,15 @@ $('#testBtn').addEventListener('click', async function(){
   unlockAudio();
   var sample = 'This is how I will sound when I read your document to you.';
   stopLoop(); playing = false; releaseWake(); updateBar();
-  if(settings.source === 'basic'){
+  if(!isNatural()){
     if('speechSynthesis' in window){ speakBasic(sample); }
     return;
   }
   var btn = $('#testBtn');
   btn.textContent = 'Loading\u2026';
   try{
+    if(ttsState === 'error') resetWorker();
     var b = await synth(sample);
-    addUsage(sample.length);
     if(curUrl){ try{ URL.revokeObjectURL(curUrl); }catch(e){} }
     curUrl = URL.createObjectURL(b);
     curChunk = null;
@@ -1571,13 +1661,26 @@ $('#testBtn').addEventListener('click', async function(){
     audioEl.src = curUrl;
     audioEl.defaultPlaybackRate = 1; audioEl.playbackRate = 1;
     await audioEl.play();
-    $('#keyStatus').textContent = '';
   }catch(err){
-    $('#keyStatus').textContent = errorText(err);
+    $('#voiceHelp').textContent = 'Couldn\u2019t play the sample. ' + naturalNote();
   }
   btn.textContent = 'Hear it';
 });
 
+$('#aheadRange').addEventListener('input', function(e){
+  settings.ahead = +e.target.value; saveSettings();
+  $('#aheadVal').textContent = settings.ahead;
+});
+$('#gpuChk').addEventListener('change', function(e){
+  settings.gpu = e.target.checked; saveSettings();
+  var was = playing;
+  stopLoop(); playing = false;
+  resetWorker();
+  $('#notice').hidden = true;
+  if(isNatural()) ensureWorker();
+  updateBar();
+  if(was) play();
+});
 $('#allVoicesChk').addEventListener('change', function(e){
   settings.allVoices = e.target.checked; saveSettings();
   loadBVoices();
@@ -1594,7 +1697,7 @@ $('#skipChk').addEventListener('change', function(e){
   var keepP = pos.p;
   stopLoop(); playing = false; releaseWake();
   buildAll();
-  mem.clear();
+  mem.clear(); doneKeys.clear(); invalidateQueue();
   var n = nextPageWithText(keepP);
   if(n === -1) n = prevPageWithText(keepP);
   if(n === -1) return;
@@ -1608,7 +1711,7 @@ $('#awakeChk').addEventListener('change', function(e){
 
 $('#clearAudio').addEventListener('click', async function(){
   await idbClear();
-  mem.clear();
+  mem.clear(); doneKeys.clear();
   $('#audioInfo').textContent = 'Saved audio cleared.';
 });
 
@@ -1617,13 +1720,20 @@ $('#fixReview').addEventListener('click', function(){ renderFixList(); openSheet
 $('#fixClose').addEventListener('click', function(){ $('#fixNote').hidden = true; });
 $('#closeFix').addEventListener('click', closeSheets);
 
-$('#setBtn').addEventListener('click', function(){ loadBVoices(); renderSource(); refreshUsage(); $('#fixSummary').textContent = fixSummaryText(); openSheet('#sheet'); });
-$('#heroVoice').addEventListener('click', function(){ loadBVoices(); renderSource(); refreshUsage(); openSheet('#sheet'); });
-$('#noticeSettings').addEventListener('click', function(){ loadBVoices(); renderSource(); refreshUsage(); openSheet('#sheet'); });
-$('#noticeBasic').addEventListener('click', function(){
-  settings.source = 'basic'; saveSettings();
+function openVoiceSettings(){
+  loadBVoices(); renderSource();
+  $('#fixSummary').textContent = fixSummaryText();
+  refreshAudioInfo();
+  openSheet('#sheet');
+}
+$('#setBtn').addEventListener('click', openVoiceSettings);
+$('#heroVoice').addEventListener('click', openVoiceSettings);
+$('#noticeSettings').addEventListener('click', openVoiceSettings);
+$('#noticeSystem').addEventListener('click', function(){
+  settings.source = 'system'; saveSettings();
   $('#notice').hidden = true;
-  stopLoop(); playing = false; mem.clear(); updateBar();
+  stopLoop(); playing = false; mem.clear(); doneKeys.clear(); updateBar();
+  renderSource();
   play();
 });
 $('#scrim').addEventListener('click', closeSheets);
@@ -1671,6 +1781,7 @@ el.reader.addEventListener('click', function(e){
   savePos();
   highlight(false);
   $('#notice').hidden = true;
+  invalidateQueue();
   playing = true;
   requestWake();
   stopLoop();
@@ -1703,10 +1814,8 @@ $('#speedBtn').textContent = fmtSpeed(settings.speed);
 $('#sizeRange').value = settings.size;
 $('#skipChk').checked = !!settings.skip;
 $('#awakeChk').checked = !!settings.awake;
-$('#modelSel').value = settings.model;
 $('#playBtn').innerHTML = ICON_PLAY;
 renderSource();
-refreshUsage();
 show('hero');
 
 })();
