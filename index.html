@@ -64,10 +64,11 @@
   --accent:#D98A68; --accent-ink:#1C1B1A; --hl:#684838; --shadow:rgba(0,0,0,.5);
   color-scheme:dark;
 }
-html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html{scroll-padding-top:env(safe-area-inset-top,0px); overflow-x:hidden; overscroll-behavior-x:none}
 *,*::before,*::after{box-sizing:border-box}
 body{
   margin:0; background:var(--bg); color:var(--ink);
+  overflow-x:clip; max-width:100%; touch-action:pan-y pinch-zoom;
   font-family:"Figtree",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   font-size:16px; line-height:1.5; -webkit-text-size-adjust:100%;
   min-height:100vh;
@@ -105,6 +106,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,.s:focus-visible{o
 
 .reader{max-width:36rem; margin:0 auto; padding:1.2rem 1.25rem 17rem; font-family:"Literata",Georgia,serif; font-size:var(--fs); line-height:1.75}
 .reader p{margin:0 0 1.1em}
+.reader, .reader p, .hero, .sheet .in{overflow-wrap:break-word; overflow-wrap:anywhere}
 .s{cursor:pointer; border-radius:.25em; padding:.05em .12em; margin:0 -.12em; -webkit-box-decoration-break:clone; box-decoration-break:clone; transition:background-color .2s}
 .s.done{color:var(--muted)}
 .s.on{background:var(--hl); color:var(--ink)}
@@ -172,7 +174,14 @@ details.band .field{margin:.9rem 0 .3rem}
 .pg{scroll-margin-top:calc(3.8rem + env(safe-area-inset-top,0px))}
 .pgmark{font-family:"Figtree",system-ui,sans-serif; font-size:.78rem; font-weight:500; color:var(--muted); margin:2rem 0 .8rem; padding-top:.6rem; border-top:1px solid var(--line)}
 .pg:first-child .pgmark{margin-top:0; border-top:0; padding-top:0}
-.jump{position:absolute; right:0; bottom:100%; margin-bottom:.8rem; z-index:2; border:0; border-radius:999px; background:var(--accent); color:var(--accent-ink); padding:.6rem 1rem; font-weight:600; box-shadow:0 6px 18px var(--shadow)}
+.jump{position:absolute; right:0; bottom:100%; margin-bottom:.8rem; z-index:2; border:0; border-radius:999px; background:var(--accent); color:var(--accent-ink); height:2.75rem; padding:0 1.05rem 0 .725rem; display:inline-flex; align-items:center; gap:.5rem; font-weight:600; white-space:nowrap; box-shadow:0 6px 18px var(--shadow); overflow:hidden; transition:padding .35s ease, gap .35s ease}
+.jump[hidden]{display:none}
+.jump svg{width:1.3rem; height:1.3rem; flex:none; transition:transform .3s ease}
+.jump[data-dir="down"] svg{transform:rotate(180deg)}
+.jump .lbl{display:inline-block; max-width:16rem; opacity:1; transition:max-width .35s ease, opacity .25s ease}
+.jump.small{padding:0 .725rem; gap:0}
+.jump.small .lbl{max-width:0; opacity:0}
+@media (prefers-reduced-motion:reduce){ .jump, .jump .lbl, .jump svg{transition:none} }
 .reader{-webkit-user-select:none; user-select:none; -webkit-touch-callout:none}
 .s.pressing{outline:2px solid var(--accent); outline-offset:1px; border-radius:.25em}
 .field input[type=text]{width:100%; font:inherit; padding:.75rem .9rem; border:1px solid var(--line); border-radius:12px; background:var(--bg); color:var(--ink)}
@@ -246,7 +255,7 @@ body,body::before,.top,.bar,.sheet,.sample,.speedpanel,.fixnote,.dlbanner{backgr
 
 <div class="bar" id="bar" hidden>
   <div class="inner">
-    <button class="jump" id="jumpBtn" type="button" hidden>Back to where I&rsquo;m reading</button>
+    <button class="jump" id="jumpBtn" type="button" data-dir="down" hidden aria-label="Back to where I&rsquo;m reading"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg><span class="lbl">Back to where I&rsquo;m reading</span></button>
     <div class="speedpanel" id="speedPanel" hidden>
       <div class="head"><label for="speedRange">Speed</label><b id="speedVal">1x</b></div>
       <input type="range" id="speedRange" min="0.7" max="2.5" step="0.05" value="1">
@@ -1305,7 +1314,26 @@ function esc(s){ return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').r
 function headerBottom(){ var t = document.querySelector('.top'); return t ? t.getBoundingClientRect().bottom : 0; }
 function barTop(){ return el.bar.hidden ? window.innerHeight : el.bar.getBoundingClientRect().top; }
 function spanAt(p, k){ return el.reader.querySelector('.s[data-p="' + p + '"][data-k="' + k + '"]'); }
-function setFollow(v){ follow = v; $('#jumpBtn').hidden = v || el.reader.hidden; }
+var jumpTimer = null;
+// the button shows in full for five seconds, then shrinks to a circle with an arrow toward the spot being read
+function updateJump(){
+  var btn = $('#jumpBtn');
+  if(follow || el.reader.hidden){
+    clearTimeout(jumpTimer); jumpTimer = null;
+    btn.hidden = true; btn.classList.remove('small');
+    return;
+  }
+  if(btn.hidden){
+    btn.hidden = false; btn.classList.remove('small');
+    clearTimeout(jumpTimer);
+    jumpTimer = setTimeout(function(){ btn.classList.add('small'); }, 5000);
+  }
+  var dir = 'down';
+  if(curSpan && curSpan.getBoundingClientRect().bottom <= headerBottom()) dir = 'up';
+  btn.setAttribute('data-dir', dir);
+  btn.setAttribute('aria-label', 'Back to where I\u2019m reading, ' + dir);
+}
+function setFollow(v){ follow = v; updateJump(); }
 
 // draws every page one after another, so you can scroll back to anything and tap any sentence
 function render(){
@@ -1376,6 +1404,7 @@ function highlight(scroll){
       cur.scrollIntoView({ block:'center', behavior: reduceMotion ? 'auto' : 'smooth' });
     }
   }
+  if(!follow) updateJump();
   updateBar();
 }
 
@@ -3310,6 +3339,8 @@ window.addEventListener('scroll', function(){
       if(curSpan){ var r = curSpan.getBoundingClientRect(); vis = r.bottom > headerBottom() && r.top < barTop(); }
       if(vis !== follow){ setFollow(vis); changed = true; }
     }
+    if(!follow) updateJump();
+    if(window.scrollX > 0) window.scrollTo(0, window.scrollY);
     if(changed) updateBar();
   });
 }, { passive:true });
