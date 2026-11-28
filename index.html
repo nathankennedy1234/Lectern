@@ -303,8 +303,9 @@ body,body::before,.top,.bar,.sheet,.sample,.speedpanel,.fixnote,.dlbanner{backgr
       <div class="field">
         <label for="srcSel">Voice type</label>
         <select id="srcSel">
-          <option value="fast">Fast natural voices (10 to choose from)</option>
-          <option value="phone">Phone voices</option>
+          <option value="fast">Fast natural voices (English, 10 to choose from)</option>
+          <option value="es">Spanish voice (1 voice)</option>
+          <option value="phone">Phone voices (any language)</option>
         </select>
         <small id="srcHelp"></small>
         <small id="engineNote"></small>
@@ -635,6 +636,418 @@ async function handle(m){
 }
 </script>
 
+<!-- Spanish voice (Paradee 1.3, em_alex). Runs in a background thread. -->
+<script type="text/plain" id="workerEsSrc">
+// Spanish voice: Paradee 1.3 (Kokoro distilled to 8M parameters), voice em_alex.
+// Runs in this worker with the ONNX runtime (WebAssembly). The text-to-phonemes step below is
+// Paradee's own G2P from github.com/sahilmahendrakar/chickadee (Apache-2.0), used without changes.
+var ORT_BASE = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/";
+var DATA_BASE = "https://cdn.jsdelivr.net/gh/sahilmahendrakar/chickadee@7e32f5ba21c0efe3b7712f23b41fb30ebda559f3/extension/";
+var MODEL_URL = "https://huggingface.co/sahilmahendrakar/Paradee-8M-v1.3/resolve/v1.3/onnx/paradee_int8.onnx";
+var VOICE_INDEX = 7;            // em_alex: the model takes the voice as its row in this list
+var ort = null, model = null, g2p = null, VOCAB = null, KEEP = null;
+var cancelUpTo = 0, chain = Promise.resolve();
+function post(m, t){ self.postMessage(m, t || []); }
+
+// Phonemes for Paradee's Hindi, French and Spanish voices, without eSpeak.
+//
+// Training phonemized these languages with eSpeak NG, which is GPL-3.0. This is
+// Paradee's own G2P instead (the same as paradee/g2p.py in the Python package),
+// learned from eSpeak's output and all Apache-2.0. It has three parts, in g2p/:
+//
+// - a 0.76M-parameter model (g2p.onnx, 0.9 MB int8) that reads one word, plus the
+//   last letter of the word before it and the first letter of the word after it,
+//   and writes the word's phonemes with stress marks. The neighbouring letters are
+//   enough for French liaison ("les amis" -> lez), the Spanish b, d and g that
+//   soften after a vowel, and the stress eSpeak puts at the end of a phrase.
+// - word lists (g2p.json): the words the model gets wrong, and the 3,000 most
+//   common words of each language so they skip the model.
+// - a table of number pieces per language that numbers are put together from.
+//
+// On held-out sentences it differs from eSpeak in 0.80% (Hindi), 0.95% (French)
+// and 0.59% (Spanish) of phoneme characters, mostly a moved stress mark.
+
+// A Paradee voice's language, from the first letter of its name, as in Kokoro.
+const LANG_OF = { h: 'hi', f: 'fr', e: 'es' };
+
+const PERCENT = { hi: 'प्रतिशत', fr: 'pour cent', es: 'por ciento' };
+const MAX_WORD = 60;   // letters the model reads of one word
+
+// Punctuation, symbols, spaces and zero-width characters, trimmed off the ends of a word.
+const isEdge = (c) => /[\p{P}\p{S}\p{Z}]/u.test(c) || '​‌‍﻿'.includes(c);
+const hasAlnum = (s) => /[\p{L}\p{N}]/u.test(s);
+function strip(w) {
+  const a = [...w];
+  let i = 0, j = a.length;
+  while (i < j && isEdge(a[i])) i++;
+  while (j > i && isEdge(a[j - 1])) j--;
+  return a.slice(i, j).join('');
+}
+
+// Each whitespace-separated piece as [word, punctuation before it?, punctuation after it?].
+// A piece with no letters or digits is [null, true, true].
+function words(text) {
+  return text.split(/\s+/u).filter(Boolean).map((raw) => {
+    const core = strip(raw);
+    if (!core || !hasAlnum(core)) return [null, true, true];
+    const i = raw.indexOf(core);
+    return [core, i > 0, i + core.length < raw.length];
+  });
+}
+
+// [before, after] for each word: the last letter of the word before and the first
+// letter of the word after, lowercased, or "#" when punctuation or the end of the
+// sentence is in between.
+function contexts(ws) {
+  const first = (s) => [...s][0].toLowerCase(), last = (s) => [...s].at(-1).toLowerCase();
+  return ws.map(([w, lead, trail], i) => {
+    if (w === null) return null;
+    const before = i === 0 || lead || ws[i - 1][0] === null || ws[i - 1][2] ? '#' : last(ws[i - 1][0]);
+    const after = i === ws.length - 1 || trail || ws[i + 1][0] === null || ws[i + 1][1] ? '#' : first(ws[i + 1][0]);
+    return [before, after];
+  });
+}
+
+// Numbers, put together from pieces the way eSpeak reads them.
+const unstress = (s) => s.replace(/[ˈˌ]/gu, '');
+function hi(n, t) {
+  if (n < 100) return [t[n]];
+  let out = [];
+  for (const [div, name] of [[1e7, 'crore'], [1e5, 'lakh'], [1000, 'thousand']])
+    if (n >= div) { out = out.concat(hi(Math.floor(n / div), t), [t[name]]); n %= div; }
+  if (n >= 100) { out.push(t[Math.floor(n / 100) * 100]); n %= 100; }
+  if (n) out.push(t[n]);
+  return out;
+}
+function fr(n, t, top = true) {
+  let out = [];
+  for (const [div, one, many] of [[1e9, 'milliard', 'milliards'], [1e6, 'million', 'millions']])
+    if (n >= div) {
+      const q = Math.floor(n / div);
+      out = out.concat(q === 1 ? ['œ̃'] : fr(q, t, false), [t[q === 1 ? one : many]]);
+      n %= div;
+    }
+  if (n >= 1000) { const q = Math.floor(n / 1000); out = out.concat(q === 1 ? [] : fr(q, t, false), [t.thousand]); n %= 1000; }
+  if (n >= 100) { out.push(t[Math.floor(n / 100) * 100]); n %= 100; }
+  if (n || !out.length) out.push(t[n]);
+  if (top) out = out.slice(0, -1).map(unstress).concat(out.slice(-1));   // French stresses only the last word of a number
+  return out;
+}
+function es(n, t) {
+  let out = [];
+  if (n >= 1e6) { const q = Math.floor(n / 1e6); out = out.concat(q === 1 ? [t['millón']] : es(q, t).concat([t.millones])); n %= 1e6; }
+  if (n >= 1000) {
+    const q = Math.floor(n / 1000);
+    if (q === 1) out.push(t.thousand);
+    else {
+      const p = es(q, t);
+      if (q % 10 === 1 && q % 100 !== 11 && p.at(-1).endsWith('o')) p[p.length - 1] = p.at(-1).slice(0, -1);   // veintiuno mil -> veintiún mil
+      out = out.concat(p, [t.thousand]);
+    }
+    n %= 1000;
+  }
+  if (n >= 100) { const h = Math.floor(n / 100) * 100; n %= 100; out.push(h === 100 && n ? t['100+'] : t[h]); }
+  if (n || !out.length) out.push(t[n]);
+  return out;
+}
+const NUMBERS = { hi, fr, es };
+
+// Spanish b, d and g are said β, ð and ɣ after a vowel and most consonants, also
+// across words, as eSpeak writes them. `before` is the sound or letter before, "#" after a pause.
+const SOFT = { b: 'β', d: 'ð', 'ɡ': 'ɣ' };
+function soften(p, before) {
+  let i = 0;
+  while (i < p.length && 'ˈˌ'.includes(p[i])) i++;
+  const c = p[i];
+  if (c in SOFT && !'#nmɲŋ'.includes(before) && !(c === 'd' && before === 'l')) p = p.slice(0, i) + SOFT[c] + p.slice(i + 1);
+  return p;
+}
+
+class ParadeeG2P {
+  // ort: the onnxruntime-web module. model: the bytes of g2p.onnx. data: g2p.json.
+  static async create(ort, model, data) {
+    const g = new ParadeeG2P();
+    g.ort = ort;
+    g.data = data;
+    g.session = await ort.InferenceSession.create(model, { executionProviders: ['wasm'] });
+    g.index = Object.fromEntries(data.vocab.in.map((c, i) => [c, i]));
+    return g;
+  }
+
+  // Phonemes for each [language, letter before, word, letter after], from the model alone.
+  async model(items) {
+    if (!items.length) return [];
+    const ix = this.index, unk = ix['<unk>'];
+    const rows = items.map(([lang, a, w, b]) => [ix[`<${lang}>`], ix[a] ?? unk, ix['<s1>'],
+      ...[...w.toLowerCase()].slice(0, MAX_WORD).map((c) => ix[c] ?? unk), ix['<s2>'], ix[b] ?? unk]);
+    const T = Math.max(...rows.map((r) => r.length)), B = rows.length;
+    const chars = new BigInt64Array(B * T), pad = new Uint8Array(B * T).fill(1);
+    rows.forEach((r, i) => r.forEach((v, j) => { chars[i * T + j] = BigInt(v); pad[i * T + j] = 0; }));
+    const out = await this.session.run({
+      chars: new this.ort.Tensor('int64', chars, [B, T]),
+      pad: new this.ort.Tensor('bool', pad, [B, T]),
+    });
+    const best = out.best.data, steps = out.best.dims[1], outs = this.data.vocab.out;
+    // CTC: merge repeats, drop blanks (0); each letter has 3 output steps
+    return rows.map((r, i) => {
+      let s = '', prev = 0;
+      for (let t = 0; t < r.length * 3; t++) {
+        const k = Number(best[i * steps + t]);
+        if (k !== prev && k !== 0) s += outs[k];
+        prev = k;
+      }
+      return s;
+    });
+  }
+
+  // Phonemes for each [word, letter before, letter after]: the word list first, then the model.
+  async words(lang, items) {
+    const L = this.data.lexicon[lang] || { w: {}, c: {} };
+    const out = items.map(([w, a, b]) => L.c[`${w}\t${a}\t${b}`] ?? L.w[w] ?? null);
+    const todo = out.map((p, i) => (p === null ? i : -1)).filter((i) => i >= 0);
+    const res = await this.model(todo.map((i) => [lang, items[i][1], items[i][0], items[i][2]]));
+    todo.forEach((i, k) => { out[i] = res[k]; });
+    return out;
+  }
+
+  number(n, lang, before = '#') {
+    let parts = NUMBERS[lang](n, this.data.numbers[lang]);
+    if (lang === 'es') {
+      const soft = [];
+      parts.forEach((p, k) => soft.push(soften(p, k === 0 ? before : [...soft[k - 1]].at(-1))));
+      parts = soft;
+    }
+    return parts.join(' ');
+  }
+
+  // One sentence of Hindi ("hi"), French ("fr") or Spanish ("es") -> phonemes, one
+  // space between words, punctuation kept, as misaki's EspeakG2P made them in training.
+  async phonemize(text, lang) {
+    text = text.replace(/[०-९]/gu, (d) => String(d.charCodeAt(0) - 0x966)).replace(/«/gu, '“').replace(/»/gu, '”');
+    text = text.replace(/[​‌‍﻿]/gu, '');
+    text = text.replace(/([।॥])(?=\S)/gu, '$1 ');
+    if (lang === 'fr') text = text.replace(/(?<=\d)[   ](?=\d{3}\b)/gu, '');   // 12 000 is one number
+    text = text.replace(/(\d)\s?%/gu, (m, d) => `${d} ${PERCENT[lang]}`);
+    const raws = text.split(/\s+/u).filter(Boolean), ws = words(text), ctx = contexts(ws);
+    const jobs = [], plan = [];
+    raws.forEach((raw, k) => {
+      const core = ws[k][0], c = ctx[k];
+      if (core === null) { plan.push([raw, null, '']); return; }
+      const i = raw.indexOf(core);
+      const parts = [];
+      for (const piece of core.match(/\d+|[^\d]+/gu)) {
+        if (/^\d+$/u.test(piece)) parts.push(['number', piece]);
+        else {
+          const p = piece.replace(/^[-.,/:]+|[-.,/:]+$/gu, '');
+          if (hasAlnum(p)) parts.push(['word', p]);
+        }
+      }
+      const ids = parts.map(([kind, piece]) => {
+        const first = piece === parts[0][1], last = piece === parts.at(-1)[1];
+        if (kind === 'number')   // a long string of digits is read digit by digit
+          return ['text', piece.length < 10 ? this.number(Number(piece), lang, first ? c[0] : '#')
+            : [...piece].map((d) => this.number(Number(d), lang)).join(' ')];
+        jobs.push([piece, first ? c[0] : '#', last ? c[1] : '#']);
+        return ['job', jobs.length - 1];
+      });
+      plan.push([raw.slice(0, i), ids, raw.slice(i + core.length)]);
+    });
+    const res = await this.words(lang, jobs);
+    return plan.map(([lead, ids, trail]) => (ids === null ? lead
+      : lead + ids.map(([kind, x]) => (kind === 'text' ? x : res[x])).join(' ') + trail)).join(' ').replace(/-/gu, '');
+  }
+}
+
+// ---- audio effects, applied to each sentence as it is prepared ----
+function wsolaStretch(x, alpha){
+  var N = 512, Hs = 256, L = x.length;
+  var Ha = Hs / alpha;
+  var outLen = Math.max(1, Math.round(L * alpha));
+  var out = new Float32Array(outLen + N);
+  var win = new Float32Array(N);
+  for(var i=0;i<N;i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N);
+  var delta = 128, prev = 0, m = 0;
+  for(var pos = 0; pos < outLen; pos += Hs, m++){
+    var target = Math.round(m * Ha), best = target;
+    if(m > 0){
+      var ref = prev + Hs, bestScore = -1e30;
+      for(var d = -delta; d <= delta; d += 2){
+        var s = target + d;
+        if(s < 0 || s + N > L) continue;
+        var c = 0, e = 1e-6;
+        for(var k = 0; k < Hs; k += 2){
+          var a = (ref + k < L) ? x[ref + k] : 0, b = x[s + k];
+          c += a * b; e += b * b;
+        }
+        var score = c / Math.sqrt(e);
+        if(score > bestScore){ bestScore = score; best = s; }
+      }
+    }
+    if(best < 0) best = 0;
+    for(var j = 0; j < N; j++){
+      var idx = best + j;
+      out[pos + j] += (idx < L ? x[idx] : 0) * win[j];
+    }
+    prev = best;
+  }
+  return out.subarray(0, outLen);
+}
+function pitchShift(x, semis){
+  var f = Math.pow(2, semis / 12), L = x.length;
+  var st = wsolaStretch(x, f);
+  var y = new Float32Array(L);
+  for(var n = 0; n < L; n++){
+    var p = n * f, i = Math.floor(p), fr = p - i;
+    var a = i < st.length ? st[i] : 0, b = (i + 1) < st.length ? st[i + 1] : 0;
+    y[n] = a + (b - a) * fr;
+  }
+  return y;
+}
+function applyEQ(x, bands, fs){
+  for(var bi = 0; bi < bands.length; bi++){
+    var bd = bands[bi], f = Math.min(bd.f, fs * 0.45);
+    var A = Math.pow(10, bd.g / 40), w0 = 2 * Math.PI * f / fs, cw = Math.cos(w0), al = Math.sin(w0) / (2 * bd.q);
+    var a0 = 1 + al / A;
+    var b0 = (1 + al * A) / a0, b1 = (-2 * cw) / a0, b2 = (1 - al * A) / a0, a1 = (-2 * cw) / a0, a2 = (1 - al / A) / a0;
+    var x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for(var i = 0; i < x.length; i++){
+      var xi = x[i];
+      var yi = b0 * xi + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+      x2 = x1; x1 = xi; y2 = y1; y1 = yi;
+      x[i] = yi;
+    }
+  }
+}
+function softClip(x){
+  var T = 0.85, R = 1 - T;
+  for(var i = 0; i < x.length; i++){
+    var v = x[i], a = v < 0 ? -v : v;
+    if(a > T){ var y = T + R * Math.tanh((a - T) / R); x[i] = v < 0 ? -y : y; }
+  }
+}
+function applyFx(x, sr, fx){
+  if(!fx) return x;
+  try{
+    var y = x;
+    if(Math.abs(fx.pitch || 0) >= 0.05) y = pitchShift(y, fx.pitch);
+    if(fx.bands && fx.bands.length){
+      if(y === x) y = new Float32Array(x);
+      applyEQ(y, fx.bands, sr);
+      softClip(y);
+    }
+    return y;
+  }catch(err){ return x; }
+}
+
+
+// ---- download (with progress), kept in the browser's cache for next time ----
+async function getBytes(url, label){
+  var cache = null;
+  try{
+    cache = await caches.open("lectern-es-1");
+    var hit = await cache.match(url);
+    if(hit) return new Uint8Array(await hit.arrayBuffer());
+  }catch(e){ cache = null; }
+  var resp = await fetch(url);
+  if(!resp.ok) throw new Error("could not download " + label + " (" + resp.status + ")");
+  var total = +resp.headers.get("content-length") || 0, buf;
+  if(resp.body && resp.body.getReader){
+    var rd = resp.body.getReader(), parts = [], got = 0;
+    for(;;){
+      var r = await rd.read();
+      if(r.done) break;
+      parts.push(r.value); got += r.value.length;
+      post({ type:"progress", file:label, loaded:got, total:total || got });
+    }
+    buf = new Uint8Array(got);
+    var o = 0;
+    parts.forEach(function(p){ buf.set(p, o); o += p.length; });
+  } else {
+    buf = new Uint8Array(await resp.arrayBuffer());
+  }
+  try{ if(cache) await cache.put(url, new Response(buf.slice(0), { headers:{ "content-type":"application/octet-stream" } })); }catch(e){}
+  return buf;
+}
+async function getJSON(url, label){
+  return JSON.parse(new TextDecoder().decode(await getBytes(url, label)));
+}
+
+async function load(){
+  ort = await import(ORT_BASE + "ort.wasm.min.mjs");
+  ort.env.wasm.wasmPaths = ORT_BASE;
+  ort.env.wasm.numThreads = 1;
+  ort.env.wasm.proxy = false;
+  var tokJ = await getJSON(DATA_BASE + "src/paradee-tokenizer.json", "tokenizer");
+  KEEP = new RegExp(tokJ.normalizer.pattern.Regex, "gu");
+  VOCAB = tokJ.model.vocab;
+  var g2pBytes = await getBytes(DATA_BASE + "ext/g2p/g2p.onnx", "pronunciation model");
+  var g2pData = await getJSON(DATA_BASE + "ext/g2p/g2p.json", "pronunciation words");
+  g2p = await ParadeeG2P.create(ort, g2pBytes, g2pData);
+  var modelBytes = await getBytes(MODEL_URL, "voice");
+  model = await ort.InferenceSession.create(modelBytes, { executionProviders:["wasm"] });
+}
+
+// phonemes -> ids the model reads: unknown characters dropped, a 0 at each end, at most 512 in all
+function toIds(ps){
+  var s = ps.replace(KEEP, ""), ids = [0];
+  for(var ch of s){ var id = VOCAB[ch]; if(id !== undefined) ids.push(id); }
+  ids.push(0);
+  return ids;
+}
+async function speak(text){
+  var ps = await g2p.phonemize(text, "es");
+  var ids = toIds(ps);
+  if(ids.length > 512){
+    // too long for one go: split near the middle at a pause or a space, speak each, join with a short gap
+    var mid = Math.floor(text.length / 2), cut = -1, best = 1e9;
+    for(var i=1;i<text.length-1;i++){
+      var c = text.charAt(i), pen = Math.abs(i - mid) + (/[.!?;:,]/.test(c) ? 0 : (c === " " ? 25 : 1e6));
+      if(pen < best){ best = pen; cut = i + 1; }
+    }
+    if(cut < 1 || cut >= text.length) throw new Error("text too long for the voice");
+    var a = await speak(text.slice(0, cut).trim()), b = await speak(text.slice(cut).trim());
+    var out = new Float32Array(a.length + 3600 + b.length);
+    out.set(a, 0); out.set(b, a.length + 3600);
+    return out;
+  }
+  var res = await model.run({
+    input_ids: new ort.Tensor("int64", BigInt64Array.from(ids, function(v){ return BigInt(v); }), [1, ids.length]),
+    speed: new ort.Tensor("float32", new Float32Array([1]), [1]),
+    voice: new ort.Tensor("int64", BigInt64Array.from([BigInt(VOICE_INDEX)]), [1])
+  });
+  return new Float32Array(res.waveform.data);
+}
+
+self.onmessage = function(e){
+  var m = e.data;
+  if(m.type === "cancel"){ cancelUpTo = Math.max(cancelUpTo, m.upTo); return; }
+  chain = chain.then(function(){ return handle(m); }).catch(function(){});
+};
+
+async function handle(m){
+  if(m.type === "init"){
+    try{
+      await load();
+      post({ type:"ready", device:"wasm" });
+    }catch(err){
+      post({ type:"error", msg:String((err && err.message) || err) });
+    }
+  } else if(m.type === "phonemes"){
+    try{ post({ type:"phonemes", id:m.id, ps: await g2p.phonemize(m.text, "es") }); }
+    catch(err){ post({ type:"genError", id:m.id, msg:String((err && err.message) || err) }); }
+  } else if(m.type === "gen"){
+    if(m.id <= cancelUpTo){ post({ type:"skipped", id:m.id }); return; }
+    try{
+      var audio = await speak(m.text);
+      audio = applyFx(audio, 24000, m.fx);
+      post({ type:"audio", id:m.id, audio:audio, sr:24000 }, [audio.buffer]);
+    }catch(err){
+      post({ type:"genError", id:m.id, msg:String((err && err.message) || err) });
+    }
+  }
+}
+</script>
+
 <script>
 (function(){
 'use strict';
@@ -693,14 +1106,14 @@ var settings = Object.assign({
   fvoice: old4.fvoice || 'heart', pvoice: old4.pvoice || (old3.voices && old3.voices.basic) || '',
   fx: null
 }, store.get('lectern7:settings', {}));
-if(['fast','phone'].indexOf(settings.source) < 0) settings.source = 'fast';
+if(['fast','phone','es'].indexOf(settings.source) < 0) settings.source = 'fast';
 settings.fx = normalizeFx(settings.fx);
 function saveSettings(){ store.set('lectern7:settings', settings); }
 function fmtSpeed(s){ return (Math.round(s * 100) / 100) + 'x'; }
 function fmtNum(n){ return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
-function isNatural(){ return settings.source === 'fast'; }
+function isNatural(){ return settings.source === 'fast' || settings.source === 'es'; }
 function isFast(){ return settings.source === 'fast'; }
-function curVoice(){ return settings.fvoice; }
+function curVoice(){ return settings.source === 'es' ? 'es_alex' : settings.fvoice; }
 function activeBands(){ return settings.fx.bands.filter(function(b){ return Math.abs(b.g) >= 0.05; }); }
 function fxPayload(){ return { pitch: settings.fx.pitch, bands: activeBands() }; }
 function fxSig(){
@@ -716,7 +1129,7 @@ var rep = new Set();
 var overrides = {};
 var report = { syms:{}, total:0 };
 var pos = { p:0, k:0 };
-var docKey = '', docTitle = '', docType = '';
+var docKey = '', docTitle = '', docType = '', docLang = '';
 var userFix = { rules:[], words:{} }, userFixKey = '', userStats = {};
 var playing = false, busy = false;
 var wakeLock = null;
@@ -921,6 +1334,7 @@ function repairLine(t, prevTail){
   return Object.keys(userFix.words).length ? applyUserWords(b, prevTail) : b;
 }
 function repairCore(t, prevTail){
+  if(docLang === 'es') return t;          // the automatic repair checks an English dictionary
   var os = occ(t);
   if(!os.length) return t;
   var out = '', last = 0;
@@ -973,8 +1387,8 @@ function repairAll(){
 }
 
 /* ---------- sentence splitting ---------- */
-var TITLES = new Set('mr mrs ms dr st prof jr sr fr'.split(' '));
-var ABBR = new Set(('vs etc cf ch chs vv v vol no nos p pp fig ca approx e.g i.e ' +
+var TITLES = new Set('mr mrs ms dr st prof jr sr fr sra srta dra lic ing'.split(' '));
+var ABBR = new Set(('vs etc cf ch chs vv v vol no nos p pp fig ca approx e.g i.e sra srta dra lic ing pág págs cap caps núm art ed eds ' +
   'gen ex exod lev num deut josh judg sam kgs chr neh esth ps prov eccl isa jer lam ezek dan hos obad mic nah hab zeph hag zech mal ' +
   'matt mk lk jn rom cor gal eph phil col thess tim tit philem heb jas pet rev').split(' '));
 
@@ -986,13 +1400,13 @@ function shouldMerge(s, next){
   var n = next.charAt(0);
   if(TITLES.has(low)) return true;
   if(/^[A-Z]$/.test(lw)) return /[A-Z]/.test(n);
-  if(ABBR.has(low)) return /[0-9a-z]/.test(n);
+  if(ABBR.has(low)) return /[0-9a-z\u00e0-\u00ff]/.test(n);
   return false;
 }
 
 function splitSentences(text){
   var parts = [], last = 0, m;
-  var re = /[.!?]+["\u201d\u2019')\]]*(\s+|$)/g;
+  var re = /[.!?]+["\u201d\u2019')\]\u00bb]*(\s+|$)/g;
   while((m = re.exec(text))){
     var end = m.index + m[0].length;
     parts.push(text.slice(last, end).trim());
@@ -1034,7 +1448,60 @@ BOOKNAMES.sort(function(a,b){ return b.length - a.length; });
 var BOOKRE = new RegExp('\\b([1-3]\\s?)?(' + BOOKNAMES.join('|') + ')\\.?\\s+(\\d{1,3}):(\\d{1,3})(?:[-\\u2013](\\d{1,3}))?', 'g');
 var ORD = { '1':'First', '2':'Second', '3':'Third' };
 
+/* ---------- Spanish: Bible references, abbreviations ---------- */
+var ES_BOOK_DEFS = [
+  ['Génesis',0,['Génesis','Genesis','Gn','Gén','Gen']], ['Éxodo',0,['Éxodo','Exodo','Éx','Ex','Exo']], ['Levítico',0,['Levítico','Levitico','Lv','Lev']],
+  ['Números',0,['Números','Numeros','Nm','Núm','Num']], ['Deuteronomio',0,['Deuteronomio','Dt','Deut']], ['Josué',0,['Josué','Josue','Jos']],
+  ['Jueces',0,['Jueces','Jue','Jc']], ['Rut',0,['Rut','Rt']], ['Samuel',1,['Samuel','Sam','S']], ['Reyes',1,['Reyes','Rey','R']],
+  ['Crónicas',1,['Crónicas','Cronicas','Crón','Cron','Cr']], ['Esdras',0,['Esdras','Esd']], ['Nehemías',0,['Nehemías','Nehemias','Neh']], ['Ester',0,['Ester','Est']],
+  ['Job',0,['Job']], ['Salmos',0,['Salmos','Salmo','Sal']], ['Proverbios',0,['Proverbios','Prov','Pr']], ['Eclesiastés',0,['Eclesiastés','Eclesiastes','Ecl','Ec']],
+  ['Cantares',0,['Cantares','Cant']], ['Isaías',0,['Isaías','Isaias','Is']], ['Jeremías',0,['Jeremías','Jeremias','Jer']], ['Lamentaciones',0,['Lamentaciones','Lam','Lm']],
+  ['Ezequiel',0,['Ezequiel','Ezeq','Ez']], ['Daniel',0,['Daniel','Dan','Dn']], ['Oseas',0,['Oseas','Os']], ['Joel',0,['Joel','Jl']], ['Amós',0,['Amós','Amos','Am']],
+  ['Abdías',0,['Abdías','Abdias','Abd']], ['Jonás',0,['Jonás','Jonas','Jon']], ['Miqueas',0,['Miqueas','Miq','Mi']], ['Nahúm',0,['Nahúm','Nahum','Nah']],
+  ['Habacuc',0,['Habacuc','Hab']], ['Sofonías',0,['Sofonías','Sofonias','Sof']], ['Hageo',0,['Hageo','Hag']], ['Zacarías',0,['Zacarías','Zacarias','Zac']],
+  ['Malaquías',0,['Malaquías','Malaquias','Mal']], ['Mateo',0,['Mateo','Mat','Mt']], ['Marcos',0,['Marcos','Mar','Mr','Mc']], ['Lucas',0,['Lucas','Luc','Lc']],
+  ['Juan',2,['Juan','Jn']], ['Hechos',0,['Hechos','Hech','Hch']], ['Romanos',0,['Romanos','Rom','Ro']], ['Corintios',2,['Corintios','Cor','Co']],
+  ['Gálatas',0,['Gálatas','Galatas','Gál','Gal','Ga']], ['Efesios',0,['Efesios','Ef']], ['Filipenses',0,['Filipenses','Fil','Flp']], ['Colosenses',0,['Colosenses','Col']],
+  ['Tesalonicenses',2,['Tesalonicenses','Tes','Ts']], ['Timoteo',2,['Timoteo','Tim','Ti']], ['Tito',0,['Tito','Tit']], ['Filemón',0,['Filemón','Filemon','Flm']],
+  ['Hebreos',0,['Hebreos','Heb']], ['Santiago',0,['Santiago','Stg','Snt']], ['Pedro',2,['Pedro','Ped','Pe','P']], ['Judas',0,['Judas','Jud']], ['Apocalipsis',0,['Apocalipsis','Apoc','Ap']]
+];
+var ES_BOOKMAP = {}, ES_BOOKNAMES = [];
+ES_BOOK_DEFS.forEach(function(d){ d[2].forEach(function(k){ ES_BOOKMAP[k] = { name:d[0], kind:d[1] }; ES_BOOKNAMES.push(k); }); });
+ES_BOOKNAMES.sort(function(a, b){ return b.length - a.length; });
+var ES_BOOKRE = new RegExp('(^|[^\\p{L}\\d])([1-3]\\s?)?(' + ES_BOOKNAMES.join('|') + ')\\.?\\s+(\\d{1,3}):(\\d{1,3})(?:\\s*[-\\u2013]\\s*(\\d{1,3}))?', 'gu');
+var ES_ORD1 = { '1':'Primero de', '2':'Segundo de' }, ES_ORD2 = { '1':'Primera de', '2':'Segunda de', '3':'Tercera de' };
+function esVerseRef(all, pre, num, name, ch, v1, v2){
+  var d = ES_BOOKMAP[name];
+  if(!d) return all;
+  var n = num ? num.trim() : '';
+  if(name.length === 1 && !n) return all;
+  var ord = '';
+  if(n){
+    ord = d.kind === 1 ? ES_ORD1[n] : (d.kind === 2 ? ES_ORD2[n] : '');
+    if(!ord) return pre + n + ' ' + d.name + ' ' + ch + ', ' + (v2 ? 'versículos ' + v1 + ' al ' + v2 : 'versículo ' + v1);
+  }
+  return pre + (ord ? ord + ' ' : '') + d.name + ' ' + ch + ', ' + (v2 ? 'versículos ' + v1 + ' al ' + v2 : 'versículo ' + v1);
+}
+var ES_ABBR = [
+  [/(^|[^\p{L}])Sr\./gu, '$1señor'], [/(^|[^\p{L}])Sra\./gu, '$1señora'], [/(^|[^\p{L}])Srta\./gu, '$1señorita'],
+  [/(^|[^\p{L}])Dr\./gu, '$1doctor'], [/(^|[^\p{L}])Dra\./gu, '$1doctora'], [/(^|[^\p{L}])Lic\./gu, '$1licenciado'], [/(^|[^\p{L}])Ing\./gu, '$1ingeniero'],
+  [/(^|[^\p{L}])págs\./giu, '$1páginas'], [/(^|[^\p{L}])pág\./giu, '$1página'], [/(^|[^\p{L}])caps\./giu, '$1capítulos'], [/(^|[^\p{L}])cap\./giu, '$1capítulo'],
+  [/(^|[^\p{L}])núm\./giu, '$1número'], [/(^|[^\p{L}])p\. ?ej\./gu, '$1por ejemplo'], [/(^|[^\p{L}])etc\./gu, '$1etcétera'],
+  [/(^|[^\p{L}])EE\. ?UU\./gu, '$1Estados Unidos'], [/(^|[^\p{L}])a\. ?C\./gu, '$1antes de Cristo'], [/(^|[^\p{L}])d\. ?C\./gu, '$1después de Cristo']
+];
+function speakableEs(t){
+  t = t.replace(ES_BOOKRE, esVerseRef);
+  t = t.replace(/(^|[^\p{L}])vv\.\s*(\d{1,3})\s*[-\u2013]\s*(\d{1,3})/gu, '$1versículos $2 al $3')
+       .replace(/(^|[^\p{L}])v\.\s*(\d{1,3})/gu, '$1versículo $2');
+  ES_ABBR.forEach(function(p){ t = t.replace(p[0], p[1]); });
+  t = t.replace(/\s*[\u2014\u2013]\s*/g, ', ').replace(/&/g, ' y ').replace(/\s+/g, ' ').trim();
+  if(t && !/[.!?:;"\u201d')\]\u00bb]$/.test(t)) t += '.';
+  return t;
+}
+function textLang(){ return (settings.source === 'es' || docLang === 'es') ? 'es' : 'en'; }
+
 function speakable(t){
+  if(textLang() === 'es') return speakableEs(t);
   t = t.replace(BOOKRE, function(all, pre, name, ch, v1, v2){
     var full = BOOKMAP[name.toLowerCase()] || name;
     var p = pre ? (ORD[pre.trim()] + ' ') : '';
@@ -1064,17 +1531,17 @@ var CITE_DASH = '[\\u2013\\u2014\\-]';
 var C_VERSE = '\\d{1,3}[a-c]?';
 var C_CHV = '\\d{1,3}:' + C_VERSE + '(?:\\s*' + CITE_DASH + '\\s*' + C_VERSE + '(?::' + C_VERSE + ')?)?';
 var C_CHVL = C_CHV + '(?:\\s*,\\s*' + C_VERSE + ')*';
-var RE_SIGNAL = /^(?:cf\.|see also|see|compare|contra|e\.g\.,?|esp\.|especially|also|so|similarly|against)\s+/i;
-var RE_BOOKREF = new RegExp('^(?:[1-3]\\s?)?(?:' + BOOKNAMES.join('|') + ')\\.?\\s+(?:' + C_CHVL + '|\\d{1,3}(?:\\s*' + CITE_DASH + '\\s*\\d{1,3})?)$');
+var RE_SIGNAL = /^(?:cf\.|see also|see|compare|contra|e\.g\.,?|esp\.|especially|also|so|similarly|against|v\u00e9ase|ver|comp\.|cp\.|p\. ?ej\.|por ejemplo)\s+/i;
+var RE_BOOKREF = new RegExp('^(?:[1-3]\\s?)?(?:' + BOOKNAMES.concat(ES_BOOKNAMES).join('|') + ')\\.?\\s+(?:' + C_CHVL + '|\\d{1,3}(?:\\s*' + CITE_DASH + '\\s*\\d{1,3})?)$');
 var RE_CHV = new RegExp('^' + C_CHVL + '$');
 var RE_VV = new RegExp('^vv?\\.\\s*' + C_VERSE + '(?:\\s*' + CITE_DASH + '\\s*' + C_VERSE + ')?(?:\\s*,\\s*' + C_VERSE + ')*$', 'i');
-var RE_LOC = new RegExp('^(?:pp?|chs?|chaps?|secs?|\\u00a7|figs?|tables?|tbl|nos?|vols?|cols?|nn?)\\.?\\s*\\d+[a-z]?(?:\\s*' + CITE_DASH + '\\s*\\d+[a-z]?)?$', 'i');
-var RE_IBID = new RegExp('^(?:ibid|idem|eadem|op\\. cit|loc\\. cit|id)\\.?(?:,?\\s*(?:pp?\\.\\s*)?\\d+(?:\\s*' + CITE_DASH + '\\s*\\d+)?)?$', 'i');
-var RE_YEAR = new RegExp('^\\d{4}[a-z]?(?:\\s*[:,]\\s*(?:pp?\\.\\s*)?\\d+(?:\\s*' + CITE_DASH + '\\s*\\d+)?)?$');
-var C_NAME = "[A-Z][A-Za-z'\\u2019\\-]+";
-var RE_AUTHORYEAR = new RegExp('^' + C_NAME + '(?:\\s+(?:and|&)\\s+' + C_NAME + '|,?\\s+et al\\.?)?,?\\s*(?:\\d{4}[a-z]?|n\\.d\\.|forthcoming)(?:\\s*[:,]\\s*(?:pp?\\.\\s*)?\\d+(?:\\s*' + CITE_DASH + '\\s*\\d+)?)?$');
-var RE_SHORT = new RegExp("^[A-Z][A-Za-z.'\\u2019\\-]*(?:\\s[A-Z][A-Za-z.'\\u2019\\-]*){0,2},\\s*(?:[A-Z][^,;()]*,\\s*)?(?:pp?\\.\\s*)?\\d+(?:\\s*" + CITE_DASH + "\\s*\\d+)?(?::\\d+)?$");
-var SMALL_OK = { of:1, the:1, and:1, in:1, on:1, for:1, to:1, a:1, an:1, de:1, von:1, van:1, der:1, la:1, le:1, du:1, des:1 };
+var RE_LOC = new RegExp('^(?:pp?|chs?|chaps?|secs?|\\u00a7|figs?|tables?|tbl|nos?|vols?|cols?|nn?|p\\u00e1gs?|caps?|tablas?|n\\u00fam|art)\\.?\\s*\\d+[a-z]?(?:\\s*' + CITE_DASH + '\\s*\\d+[a-z]?)?$', 'i');
+var RE_IBID = new RegExp('^(?:ib[\\u00edi]d|ibid|idem|eadem|op\\. cit|loc\\. cit|id)\\.?(?:,?\\s*(?:(?:pp?|p\\u00e1gs?)\\.\\s*)?\\d+(?:\\s*' + CITE_DASH + '\\s*\\d+)?)?$', 'i');
+var RE_YEAR = new RegExp('^\\d{4}[a-z]?(?:\\s*[:,]\\s*(?:(?:pp?|p\\u00e1gs?)\\.\\s*)?\\d+(?:\\s*' + CITE_DASH + '\\s*\\d+)?)?$');
+var C_NAME = "[A-Z\\u00c0-\\u00d6][A-Za-z\\u00c0-\\u00ff'\\u2019\\-]+";
+var RE_AUTHORYEAR = new RegExp('^' + C_NAME + '(?:\\s+(?:and|&)\\s+' + C_NAME + '|,?\\s+et al\\.?)?,?\\s*(?:\\d{4}[a-z]?|n\\.d\\.|forthcoming)(?:\\s*[:,]\\s*(?:(?:pp?|p\\u00e1gs?)\\.\\s*)?\\d+(?:\\s*' + CITE_DASH + '\\s*\\d+)?)?$');
+var RE_SHORT = new RegExp("^[A-Z\\u00c0-\\u00d6][A-Za-z\\u00c0-\\u00ff.'\\u2019\\-]*(?:\\s[A-Z\\u00c0-\\u00d6][A-Za-z\\u00c0-\\u00ff.'\\u2019\\-]*){0,2},\\s*(?:[A-Z][^,;()]*,\\s*)?(?:(?:pp?|p\\u00e1gs?)\\.\\s*)?\\d+(?:\\s*" + CITE_DASH + "\\s*\\d+)?(?::\\d+)?$");
+var SMALL_OK = { of:1, the:1, and:1, in:1, on:1, for:1, to:1, a:1, an:1, de:1, von:1, van:1, der:1, la:1, le:1, du:1, des:1, del:1, el:1, los:1, las:1, y:1, en:1, para:1, por:1, con:1, al:1 };
 
 // a short title like "Second Book of Samuel" may contain small words, but real sentences may not
 function onlyTitleWords(s){
@@ -1487,12 +1954,13 @@ function hashStr(s){
 var worker = null, ttsState = 'idle';   // idle | loading | ready | error
 var readyPromise = null, readyRes = null, readyRej = null;
 var dl = {};                            // download progress per file
-var lastError = '', loadStart = 0, ticker = null;
+var lastError = '', loadStart = 0, ticker = null, workerKind = '';
+function vname(){ return settings.source === 'es' ? 'The Spanish voice' : 'The fast voice'; }
 var jobId = 0, jobs = new Map();
 
 function resetWorker(){
   if(worker){ try{ worker.terminate(); }catch(e){} }
-  worker = null; ttsState = 'idle'; dl = {}; lastError = '';
+  worker = null; ttsState = 'idle'; dl = {}; lastError = ''; workerKind = '';
   clearInterval(ticker);
   jobs.forEach(function(j){ j.reject(new Error('reset')); });
   jobs.clear();
@@ -1500,7 +1968,10 @@ function resetWorker(){
 }
 
 function ensureWorker(){
-  if(worker || !isNatural()) return;
+  if(!isNatural()) return;
+  if(worker && workerKind !== settings.source) resetWorker();
+  if(worker) return;
+  workerKind = settings.source;
   ttsState = 'loading';
   dl = {}; lastError = ''; loadStart = Date.now();
   clearInterval(ticker);
@@ -1508,15 +1979,15 @@ function ensureWorker(){
   readyPromise = new Promise(function(res, rej){ readyRes = res; readyRej = rej; });
   readyPromise.catch(function(){});
   try{
-    var src = $('#workerFastSrc').textContent;
+    var src = $(settings.source === 'es' ? '#workerEsSrc' : '#workerFastSrc').textContent;
     var url = URL.createObjectURL(new Blob([src], { type:'text/javascript' }));
     worker = new Worker(url, { type:'module' });
   }catch(e){
-    voiceFailed('This browser can\u2019t run the fast voices.');
+    voiceFailed('This browser can\u2019t run this voice.');
     return;
   }
   worker.onmessage = onWorkerMessage;
-  worker.onerror = function(ev){ voiceFailed('The fast voice couldn\u2019t load. Check your connection and try again.', ev && ev.message); };
+  worker.onerror = function(ev){ voiceFailed(vname() + ' couldn\u2019t load. Check your connection and try again.', ev && ev.message); };
   worker.postMessage({ type:'init', voice: settings.fvoice });
   refreshStatus();
 }
@@ -1532,7 +2003,7 @@ function onWorkerMessage(e){
     if(readyRes) readyRes();
     refreshStatus();
   } else if(m.type === 'error'){
-    voiceFailed('The fast voice couldn\u2019t start on this device.', m.msg);
+    voiceFailed(vname() + ' couldn\u2019t start on this device.', m.msg);
   } else if(m.type === 'audio'){
     var j = jobs.get(m.id);
     if(j){ jobs.delete(m.id); j.resolve({ audio:m.audio, sr:m.sr }); }
@@ -1876,9 +2347,11 @@ function startLoop(){
   runLoop(my);
 }
 
-function showNotice(msg){
+var noticeAction = null;
+function showNotice(msg, label, action){
+  noticeAction = action || null;
   $('#noticeText').textContent = msg;
-  $('#noticeSystem').textContent = isNatural() ? 'Use a phone voice' : 'Try the fast voices';
+  $('#noticeSystem').textContent = label || (isNatural() ? 'Use a phone voice' : 'Try the fast voices');
   $('#notice').hidden = false;
 }
 
@@ -1886,7 +2359,7 @@ function audioFailed(err){
   stopLoop();
   playing = false; busy = false;
   releaseWake();
-  showNotice('The fast voice hit a problem' + (err && err.message && err.message !== 'audio' ? ' (' + String(err.message).slice(0, 80) + ')' : '') + '. Try again, or use a phone voice.');
+  showNotice(vname() + ' hit a problem' + (err && err.message && err.message !== 'audio' ? ' (' + String(err.message).slice(0, 80) + ')' : '') + '. Try again, or use a phone voice.');
   updateBar();
 }
 
@@ -2029,13 +2502,14 @@ function dlSummary(){
 }
 
 function naturalNote(){
+  var es = settings.source === 'es';
   if(ttsState === 'loading'){
     var secs = Math.max(0, Math.round((Date.now() - loadStart) / 1000));
-    return 'Loading the voice\u2026 ' + secs + 's. It is only a few MB.';
+    return 'Loading the ' + (es ? 'Spanish ' : '') + 'voice\u2026 ' + secs + 's. ' + (es ? 'About 25 MB the first time.' : 'It is only a few MB.');
   }
-  if(ttsState === 'error') return 'The fast voice couldn\u2019t start' + (lastError ? ': ' + lastError : '.');
-  if(ttsState === 'ready') return 'The fast voice is ready.';
-  return 'The voice loads the first time you use it (a few MB).';
+  if(ttsState === 'error') return vname() + ' couldn\u2019t start' + (lastError ? ': ' + lastError : '.');
+  if(ttsState === 'ready') return vname() + ' is ready.';
+  return 'The voice loads the first time you use it (' + (es ? 'about 25 MB' : 'a few MB') + ').';
 }
 
 function renderDownloadUI(){
@@ -2152,6 +2626,7 @@ async function loadDocx(file){
       return clean(t.replace(/\s*\n\s*/g, ' '));
     }).filter(Boolean);
     docType = 'docx';
+    docLang = detectLang(paras.slice(0, 120));
     raw = []; fixed = []; overrides = {}; report = { syms:{}, total:0 };
     loadUserFix(file);
     docxParas = paras;
@@ -2179,6 +2654,7 @@ async function loadDocx(file){
     scrollToCurrent();
     refreshFixUI(true);
     renderCiteInfo();
+    suggestVoice();
     if('mediaSession' in navigator && window.MediaMetadata){
       try{ navigator.mediaSession.metadata = new MediaMetadata({ title:docTitle, artist:'Lectern' }); }catch(e){}
     }
@@ -2214,13 +2690,14 @@ async function loadPdf(file){
     var buf = await file.arrayBuffer();
     var pdf = await pdfjsLib.getDocument({ data: buf }).promise;
     raw = await extractAll(pdf);
+    docLang = detectLang(raw.slice(0, 8).reduce(function(a, lines){ return a.concat(lines.map(function(l){ return l.t; })); }, []));
 
     docType = 'pdf';
     docKey = 'lectern3:pos:' + file.name + ':' + file.size;
     overrides = store.get('lectern3:fix:' + file.name + ':' + file.size, {});
     loadUserFix(file);
 
-    if(hasSuspects()){
+    if(docLang !== 'es' && hasSuspects()){
       setLoadProgress('Checking the text for broken characters', 1);
       await ensureDict();
     }
@@ -2249,6 +2726,7 @@ async function loadPdf(file){
     scrollToCurrent();
     refreshFixUI(true);
     renderCiteInfo();
+    suggestVoice();
     if('mediaSession' in navigator && window.MediaMetadata){
       try{ navigator.mediaSession.metadata = new MediaMetadata({ title:docTitle, artist:'Lectern' }); }catch(e){}
     }
@@ -2403,6 +2881,7 @@ function renderVoiceOptions(){
   var list = [];
   if(src === 'fast') list = FVOICES.map(function(v){ return { id:v[0], label:v[1] }; });
   if(src === 'phone') list = bvoices.map(function(x){ return { id:x.voiceURI, label:x.name + ' (' + x.lang + ')' }; });
+  if(src === 'es') list = [{ id:'es_alex', label:'Alex, Spanish (Spain), man' }];
   list.forEach(function(v){
     var o = document.createElement('option');
     o.value = v.id; o.textContent = v.label;
@@ -2412,6 +2891,8 @@ function renderVoiceOptions(){
     var hasF = list.some(function(v){ return v.id === settings.fvoice; });
     vsel.value = hasF ? settings.fvoice : list[0].id;
     settings.fvoice = vsel.value;
+  } else if(src === 'es'){
+    vsel.value = 'es_alex';
   } else if(list.length){
     var hasP = list.some(function(v){ return v.id === settings.pvoice; });
     vsel.value = hasP ? settings.pvoice : list[0].id;
@@ -2419,6 +2900,7 @@ function renderVoiceOptions(){
   }
   $('#phoneTip').hidden = src !== 'phone';
   $('#voiceHelp').textContent =
+    src === 'es' ? 'One voice, with a Castilian accent (Spain). It reads Spanish only.' :
     src === 'fast' ? 'Heart is the voice made from Kokoro. Switching voices takes a moment while the new one loads.' :
     (list.length
       ? 'Showing ' + bvoices.length + ' of ' + bvoicesTotal + ' voices your phone shares with Safari. Voices that aren\u2019t downloaded play as the default voice.'
@@ -2434,6 +2916,7 @@ function renderSource(){
   $('#aheadRange').value = settings.ahead;
   $('#aheadVal').textContent = settings.ahead;
   $('#srcHelp').textContent =
+    src === 'es' ? 'A small natural Spanish voice that runs on your phone, from the same family as the fast voices. It downloads about 25 MB the first time. It keeps playing when you lock the phone.' :
     src === 'fast' ? 'Ten small natural voices that run on your phone and are quick to start. They keep playing when you leave Safari or lock the phone. The voice engine loads from mesmer.tools, so it needs a connection the first time.' :
     'Your phone\u2019s own voices. They are not as natural, and they stop when you leave Safari or lock the phone.';
   renderVoiceOptions();
@@ -2463,7 +2946,7 @@ vsel.addEventListener('change', function(e){
   if(settings.source === 'fast'){
     settings.fvoice = e.target.value; saveSettings();
     resetWorker(); ensureWorker();
-  } else {
+  } else if(settings.source === 'phone'){
     settings.pvoice = e.target.value; saveSettings();
   }
   restartIfPlaying();
@@ -2471,7 +2954,7 @@ vsel.addEventListener('change', function(e){
 
 async function hearSample(){
   unlockAudio();
-  var sample = 'This is how I will sound when I read your document to you.';
+  var sample = settings.source === 'es' ? 'Así sonaré cuando lea tu documento en voz alta.' : 'This is how I will sound when I read your document to you.';
   stopLoop(); playing = false; releaseWake(); updateBar();
   var btns = [$('#testBtn'), $('#fxTest')];
   if(!isNatural()){
@@ -2575,6 +3058,7 @@ $('#setBtn').addEventListener('click', openVoiceSettings);
 $('#heroVoice').addEventListener('click', openVoiceSettings);
 $('#noticeSettings').addEventListener('click', openVoiceSettings);
 $('#noticeSystem').addEventListener('click', function(){
+  if(noticeAction){ var act = noticeAction; noticeAction = null; $('#notice').hidden = true; act(); return; }
   settings.source = isNatural() ? 'phone' : 'fast'; saveSettings();
   $('#notice').hidden = true;
   stopLoop(); playing = false; mem.clear(); doneKeys.clear();
@@ -2593,6 +3077,46 @@ $('#dlBtn').addEventListener('click', function(){
 });
 $('#scrim').addEventListener('click', closeSheets);
 $('#closeSheet').addEventListener('click', closeSheets);
+
+/* ---------- which language is the document in ---------- */
+var ES_WORDS = new Set('el la los las del que en un una por con para es se su al como más pero sus ya este sí porque esta entre cuando muy sobre también hasta donde quien desde todo nos durante todos les ni contra otros ese eso ante ellos esto antes algunos qué otro otra él tanto esa estos mucho nada ella estar estas algo mis tus fue ser han había'.split(' '));
+var EN_WORDS = new Set('the of and to in is that it for as with was on be by at this have from are not you all we can had her were one our out there their what so up he she his him they them who which when would could said'.split(' '));
+function detectLang(strings){
+  var es = 0, en = 0, n = 0;
+  for(var i=0;i<strings.length && n < 5000;i++){
+    var ws = String(strings[i]).toLowerCase().match(/[a-záéíóúüñ]+/g);
+    if(!ws) continue;
+    if(/[¿¡ñ]/i.test(strings[i])) es += 2;
+    for(var j=0;j<ws.length;j++){
+      n++;
+      if(ES_WORDS.has(ws[j])) es++;
+      if(EN_WORDS.has(ws[j])) en++;
+    }
+  }
+  if(es + en < 12) return '';
+  if(es > en * 1.6) return 'es';
+  if(en > es * 1.6) return 'en';
+  return '';
+}
+function setSource(src){
+  settings.source = src; saveSettings();
+  $('#notice').hidden = true;
+  stopLoop(); playing = false; mem.clear(); doneKeys.clear(); invalidateQueue();
+  if(isNatural()){ if(ttsState === 'error') resetWorker(); ensureWorker(); }
+  renderSource(); updateBar();
+}
+// if the voice does not match the language of the file, offer the right one
+function suggestVoice(){
+  if(docLang === 'es' && settings.source === 'fast'){
+    showNotice('This looks like Spanish, and the fast voices only read English.', 'Use the Spanish voice', function(){ setSource('es'); });
+  } else if(docLang === 'es' && settings.source === 'phone'){
+    var pv = null;
+    try{ pv = speechSynthesis.getVoices().filter(function(v){ return v.voiceURI === settings.pvoice; })[0] || null; }catch(e){}
+    if(!pv || !/^es/i.test(pv.lang || '')) showNotice('This looks like Spanish, but the phone voice you picked reads another language.', 'Use the Spanish voice', function(){ setSource('es'); });
+  } else if(docLang === 'en' && settings.source === 'es'){
+    showNotice('This looks like English, and the Spanish voice only reads Spanish.', 'Use the fast voices', function(){ setSource('fast'); });
+  }
+}
 
 /* ---------- your own corrections (long press a word) ---------- */
 function escRe(s){ return String(s).replace(/[.*+?^${}()|[\]\\\/-]/g, '\\$&'); }
@@ -3208,7 +3732,7 @@ function renderAudioTab(){
   renderBands();
   drawEq();
   eqReadout();
-  $('#fxNote').textContent = isFast()
+  $('#fxNote').textContent = isNatural()
     ? 'These are applied to each sentence as it is prepared, so a change is heard after a moment. Playback still continues with the screen locked.'
     : 'Phone voices only follow the pitch slider, and some voices ignore it. The equalizer works with the fast voices.';
 }
