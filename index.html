@@ -6,6 +6,16 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Lectern">
+<meta name="theme-color" content="#FBF7EE">
+<script>
+(function(){
+  try{
+    var s = JSON.parse(localStorage.getItem('lectern7:settings') || '{}'), t = s.theme;
+    var dark = t === 'dark' || (t !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  }catch(e){}
+})();
+</script>
 <title>Lectern</title>
 <script>
 /* Cleanup: removes the old multi-core helper if an earlier version installed it. */
@@ -32,8 +42,9 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js" crossorigin="anonymous"></script>
 <style>
 :root{
-  --bg:#EEF1F4; --surface:#FFFFFF; --ink:#18222D; --muted:#5B6B7A; --line:#D5DCE3;
-  --accent:#1D5C7E; --accent-ink:#FFFFFF; --hl:#FBE4A0; --shadow:rgba(24,34,45,.14);
+  --bg:#F5EFE3; --surface:#FBF7EE; --ink:#2B2622; --muted:#6F665B; --line:#DDD3C1;
+  --accent:#B4553B; --accent-ink:#FFFFFF; --hl:#EBCFB6; --shadow:rgba(43,38,34,.14);
+  --tex:none;
   --fs:20px;
   color-scheme:light;
   box-sizing:border-box;
@@ -41,15 +52,16 @@
   padding-bottom:env(safe-area-inset-bottom,0px);
 }
 @media (prefers-color-scheme:dark){
-  :root:not([data-theme="light"]){
-    --bg:#10151B; --surface:#18202A; --ink:#E7ECF1; --muted:#93A3B3; --line:#263341;
-    --accent:#7CC0E4; --accent-ink:#0C1A24; --hl:#4B4118; --shadow:rgba(0,0,0,.5);
+  :root:not([data-theme]){
+    --bg:#1C1B1A; --surface:#252322; --ink:#E8E4DC; --muted:#A39F96; --line:#34312E;
+    --accent:#D98A68; --accent-ink:#1C1B1A; --hl:#684838; --shadow:rgba(0,0,0,.5);
     color-scheme:dark;
   }
 }
+:root[data-theme="light"]{color-scheme:light}
 :root[data-theme="dark"]{
-  --bg:#10151B; --surface:#18202A; --ink:#E7ECF1; --muted:#93A3B3; --line:#263341;
-  --accent:#7CC0E4; --accent-ink:#0C1A24; --hl:#4B4118; --shadow:rgba(0,0,0,.5);
+  --bg:#1C1B1A; --surface:#252322; --ink:#E8E4DC; --muted:#A39F96; --line:#34312E;
+  --accent:#D98A68; --accent-ink:#1C1B1A; --hl:#684838; --shadow:rgba(0,0,0,.5);
   color-scheme:dark;
 }
 html{scroll-padding-top:env(safe-area-inset-top,0px)}
@@ -157,11 +169,21 @@ progress{width:100%; height:.6rem; accent-color:var(--accent)}
 details.band{border:1px solid var(--line); border-radius:12px; padding:.6rem .85rem; margin:.5rem 0}
 details.band summary{cursor:pointer; font-weight:600; font-size:.95rem}
 details.band .field{margin:.9rem 0 .3rem}
+.pg{scroll-margin-top:calc(3.8rem + env(safe-area-inset-top,0px))}
+.pgmark{font-family:"Figtree",system-ui,sans-serif; font-size:.78rem; font-weight:500; color:var(--muted); margin:2rem 0 .8rem; padding-top:.6rem; border-top:1px solid var(--line)}
+.pg:first-child .pgmark{margin-top:0; border-top:0; padding-top:0}
+.jump{position:absolute; right:0; bottom:100%; margin-bottom:.8rem; z-index:2; border:0; border-radius:999px; background:var(--accent); color:var(--accent-ink); padding:.6rem 1rem; font-weight:600; box-shadow:0 6px 18px var(--shadow)}
+.chip{display:inline-grid; place-items:center}
+.chip svg{display:block}
+.eqcanvas{touch-action:none; cursor:pointer; -webkit-user-select:none; user-select:none}
+.citelist{margin:.7rem 0 .2rem; font-size:.88rem; color:var(--muted)}
+.citelist div{padding:.2rem 0; border-top:1px solid var(--line); word-break:break-word}
 @media (prefers-reduced-motion:reduce){
   .s{transition:none}
   .loading .track i{transition:none}
   .play.busy::after{animation:none}
 }
+body,body::before,.top,.bar,.sheet,.sample,.speedpanel,.fixnote,.dlbanner{background-image:var(--tex); background-size:240px 240px}
 </style>
 </head>
 <body>
@@ -216,6 +238,7 @@ details.band .field{margin:.9rem 0 .3rem}
 
 <div class="bar" id="bar" hidden>
   <div class="inner">
+    <button class="jump" id="jumpBtn" type="button" hidden>Back to where I&rsquo;m reading</button>
     <div class="speedpanel" id="speedPanel" hidden>
       <div class="head"><label for="speedRange">Speed</label><b id="speedVal">1x</b></div>
       <input type="range" id="speedRange" min="0.7" max="2.5" step="0.05" value="1">
@@ -243,7 +266,7 @@ details.band .field{margin:.9rem 0 .3rem}
           <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18V6l8.5 6z"/></svg>
         </button>
       </div>
-      <button class="chip" id="setBtn" type="button" aria-label="Settings">Voice</button>
+      <button class="chip" id="setBtn" type="button" aria-label="Settings"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     </div>
   </div>
 </div>
@@ -255,8 +278,8 @@ details.band .field{margin:.9rem 0 .3rem}
     <h2>Settings</h2>
     <div class="tabs" role="tablist">
       <button type="button" class="tab on" id="tabBtn_voice" data-tab="voice" role="tab" aria-selected="true">Voice</button>
-      <button type="button" class="tab" id="tabBtn_audio" data-tab="audio" role="tab" aria-selected="false">Audio</button>
       <button type="button" class="tab" id="tabBtn_reading" data-tab="reading" role="tab" aria-selected="false">Reading</button>
+      <button type="button" class="tab" id="tabBtn_audio" data-tab="audio" role="tab" aria-selected="false">Audio</button>
     </div>
 
     <div id="tab_voice">
@@ -294,35 +317,19 @@ details.band .field{margin:.9rem 0 .3rem}
       </div>
     </div>
 
-    <div id="tab_audio" hidden>
-      <p class="hint" id="fxNote" style="margin-top:0"></p>
-
-      <div class="field">
-        <label for="pitchRange">Pitch: <span id="pitchVal">normal</span></label>
-        <input type="range" id="pitchRange" min="-4" max="4" step="0.1" value="0">
-        <div class="ticks"><span>Lower</span><span>Normal</span><span>Higher</span></div>
-        <button class="btn small" id="pitchReset" type="button">Reset pitch</button>
-      </div>
-
-      <div class="field">
-        <span class="lab">Equalizer</span>
-        <canvas id="eqCanvas" class="eqcanvas" width="640" height="240" aria-label="Equalizer curve"></canvas>
-        <div class="presets">
-          <button class="btn small" type="button" data-preset="flat">Flat</button>
-          <button class="btn small" type="button" data-preset="warm">Warm</button>
-          <button class="btn small" type="button" data-preset="clear">Clear</button>
-          <button class="btn small" type="button" data-preset="deep">Deep</button>
-        </div>
-        <div id="eqBands"></div>
-      </div>
-
-      <div class="inline" style="margin-bottom:1rem">
-        <button class="btn" id="fxTest" type="button">Hear it</button>
-        <small id="fxStatus" style="margin:0"></small>
-      </div>
-    </div>
-
     <div id="tab_reading" hidden>
+      <div class="field">
+        <label for="themeSel">Appearance</label>
+        <select id="themeSel">
+          <option value="auto">Match my phone</option>
+          <option value="light">Light paper</option>
+          <option value="dark">Dark paper</option>
+        </select>
+      </div>
+      <label class="toggle">
+        <input type="checkbox" id="paperChk">
+        <span><b>Paper texture</b><small>A faint paper grain behind the text. Turn it off for flat color.</small></span>
+      </label>
       <div class="field">
         <label for="sizeRange">Text size</label>
         <input type="range" id="sizeRange" min="16" max="30" step="1" value="20">
@@ -331,6 +338,14 @@ details.band .field{margin:.9rem 0 .3rem}
         <input type="checkbox" id="skipChk">
         <span><b>Skip page numbers and repeated headers</b><small>PDFs only. Leaves out lines that repeat at the top or bottom of pages.</small></span>
       </label>
+      <label class="toggle">
+        <input type="checkbox" id="citesChk">
+        <span><b>Skip citations and footnotes</b><small>Leaves out Scripture references, author and year citations, page notes, footnote numbers, and (in PDFs) footnote text at the bottom of the page. Parentheses with real words in them, like asides, are kept.</small></span>
+      </label>
+      <details class="band" id="citeDetails" hidden>
+        <summary id="citeSummary">What was left out</summary>
+        <div id="citeList" class="citelist"></div>
+      </details>
       <label class="toggle">
         <input type="checkbox" id="awakeChk">
         <span><b>Keep screen on while reading</b><small>Optional. The fast voices keep playing with the screen off.</small></span>
@@ -347,6 +362,35 @@ details.band .field{margin:.9rem 0 .3rem}
           <button class="btn" id="clearAudio" type="button">Clear saved audio</button>
           <small id="audioInfo">The fast voices save what they have already prepared, so replaying is instant.</small>
         </div>
+      </div>
+    </div>
+
+    <div id="tab_audio" hidden>
+      <p class="hint" id="fxNote" style="margin-top:0"></p>
+
+      <div class="field">
+        <label for="pitchRange">Pitch: <span id="pitchVal">normal</span></label>
+        <input type="range" id="pitchRange" min="-4" max="4" step="0.1" value="0">
+        <div class="ticks"><span>Lower</span><span>Normal</span><span>Higher</span></div>
+        <button class="btn small" id="pitchReset" type="button">Reset pitch</button>
+      </div>
+
+      <div class="field">
+        <span class="lab">Equalizer</span>
+        <canvas id="eqCanvas" class="eqcanvas" width="640" height="240" aria-label="Equalizer curve"></canvas>
+        <div class="hint" id="eqReadout" style="margin:.6rem 0 0"></div>
+        <div class="presets">
+          <button class="btn small" type="button" data-preset="flat">Flat</button>
+          <button class="btn small" type="button" data-preset="warm">Warm</button>
+          <button class="btn small" type="button" data-preset="clear">Clear</button>
+          <button class="btn small" type="button" data-preset="deep">Deep</button>
+        </div>
+        <div id="eqBands"></div>
+      </div>
+
+      <div class="inline" style="margin-bottom:1rem">
+        <button class="btn" id="fxTest" type="button">Hear it</button>
+        <small id="fxStatus" style="margin:0"></small>
       </div>
     </div>
 
@@ -608,7 +652,7 @@ var old4 = store.get('lectern4:settings', {});
 var settings = Object.assign({
   speed: old4.speed || old3.speed || 1, size: old4.size || old3.size || 20,
   skip: old4.skip !== false, awake: false,
-  source: 'fast', allVoices: !!old4.allVoices, ahead: 20,
+  source: 'fast', allVoices: !!old4.allVoices, ahead: 20, cites: false, theme: 'auto', paper: true,
   fvoice: old4.fvoice || 'heart', pvoice: old4.pvoice || (old3.voices && old3.voices.basic) || '',
   fx: null
 }, store.get('lectern7:settings', {}));
@@ -961,6 +1005,116 @@ function speakable(t){
   return t;
 }
 
+/* ---------- skipping citations and footnotes ---------- */
+var citeStats = { parens:0, markers:0, foot:0, examples:[] };
+var docMainH = 0, docxParas = [];
+function resetCiteStats(){ citeStats = { parens:0, markers:0, foot:0, examples:[] }; }
+function noteRemoved(kind, text){
+  citeStats[kind]++;
+  if(!text) return;
+  var s = String(text).replace(/\s+/g, ' ').trim();
+  if(s.length > 70) s = s.slice(0, 67) + '\u2026';
+  if(citeStats.examples.length < 40 && citeStats.examples.indexOf(s) < 0) citeStats.examples.push(s);
+}
+var CITE_DASH = '[\\u2013\\u2014\\-]';
+var C_VERSE = '\\d{1,3}[a-c]?';
+var C_CHV = '\\d{1,3}:' + C_VERSE + '(?:\\s*' + CITE_DASH + '\\s*' + C_VERSE + '(?::' + C_VERSE + ')?)?';
+var C_CHVL = C_CHV + '(?:\\s*,\\s*' + C_VERSE + ')*';
+var RE_SIGNAL = /^(?:cf\.|see also|see|compare|contra|e\.g\.,?|esp\.|especially|also|so|similarly|against)\s+/i;
+var RE_BOOKREF = new RegExp('^(?:[1-3]\\s?)?(?:' + BOOKNAMES.join('|') + ')\\.?\\s+(?:' + C_CHVL + '|\\d{1,3}(?:\\s*' + CITE_DASH + '\\s*\\d{1,3})?)$');
+var RE_CHV = new RegExp('^' + C_CHVL + '$');
+var RE_VV = new RegExp('^vv?\\.\\s*' + C_VERSE + '(?:\\s*' + CITE_DASH + '\\s*' + C_VERSE + ')?(?:\\s*,\\s*' + C_VERSE + ')*$', 'i');
+var RE_LOC = new RegExp('^(?:pp?|chs?|chaps?|secs?|\\u00a7|figs?|tables?|tbl|nos?|vols?|cols?|nn?)\\.?\\s*\\d+[a-z]?(?:\\s*' + CITE_DASH + '\\s*\\d+[a-z]?)?$', 'i');
+var RE_IBID = new RegExp('^(?:ibid|idem|eadem|op\\. cit|loc\\. cit|id)\\.?(?:,?\\s*(?:pp?\\.\\s*)?\\d+(?:\\s*' + CITE_DASH + '\\s*\\d+)?)?$', 'i');
+var RE_YEAR = new RegExp('^\\d{4}[a-z]?(?:\\s*[:,]\\s*(?:pp?\\.\\s*)?\\d+(?:\\s*' + CITE_DASH + '\\s*\\d+)?)?$');
+var C_NAME = "[A-Z][A-Za-z'\\u2019\\-]+";
+var RE_AUTHORYEAR = new RegExp('^' + C_NAME + '(?:\\s+(?:and|&)\\s+' + C_NAME + '|,?\\s+et al\\.?)?,?\\s*(?:\\d{4}[a-z]?|n\\.d\\.|forthcoming)(?:\\s*[:,]\\s*(?:pp?\\.\\s*)?\\d+(?:\\s*' + CITE_DASH + '\\s*\\d+)?)?$');
+var RE_SHORT = new RegExp("^[A-Z][A-Za-z.'\\u2019\\-]*(?:\\s[A-Z][A-Za-z.'\\u2019\\-]*){0,2},\\s*(?:[A-Z][^,;()]*,\\s*)?(?:pp?\\.\\s*)?\\d+(?:\\s*" + CITE_DASH + "\\s*\\d+)?(?::\\d+)?$");
+var SMALL_OK = { of:1, the:1, and:1, in:1, on:1, for:1, to:1, a:1, an:1, de:1, von:1, van:1, der:1, la:1, le:1, du:1, des:1 };
+
+// a short title like "Second Book of Samuel" may contain small words, but real sentences may not
+function onlyTitleWords(s){
+  var words = s.match(/[A-Za-z\u00c0-\u024f]+/g) || [];
+  for(var i=0;i<words.length;i++){
+    var w = words[i];
+    if(/^[a-z]/.test(w) && !SMALL_OK[w.toLowerCase()]) return false;
+  }
+  return true;
+}
+function stripSignals(s){
+  var prev; s = s.trim();
+  do{ prev = s; s = s.replace(RE_SIGNAL, '').trim(); }while(s !== prev);
+  return s;
+}
+function isRefItem(item){
+  var s = stripSignals(item);
+  if(!s) return false;
+  if(RE_BOOKREF.test(s) || RE_CHV.test(s) || RE_VV.test(s) || RE_LOC.test(s) || RE_IBID.test(s) || RE_YEAR.test(s)) return true;
+  if(RE_AUTHORYEAR.test(s)) return true;
+  if(s.length <= 100 && RE_SHORT.test(s) && onlyTitleWords(s)) return true;
+  return false;
+}
+// a parenthetical is a citation only if every part of it is a reference; any real words make it an aside
+function isCitationBody(body){
+  var items = body.split(';'), n = 0;
+  for(var i=0;i<items.length;i++){
+    var it = items[i].trim();
+    if(!it) continue;
+    if(!isRefItem(it)) return false;
+    n++;
+  }
+  return n > 0;
+}
+var ABBR_KEEP = /^(?:fig|figs|no|nos|vol|vols|ch|chs|chap|p|pp|v|vv|sec|secs|eq|eqs|cf|ed|eds|vs|art|col|cols|dr|mr|mrs|ms|st)$/i;
+function stripMarkers(t){
+  t = t.replace(/[\u00b9\u00b2\u00b3\u2070-\u2079]+/g, function(){ noteRemoved('markers'); return ''; });
+  t = t.replace(/([A-Za-z\u201d\u2019"')\]][.,;:!?][\u201d\u2019"')\]]*)(\d{1,3})(?=\s|$)/g, function(m, a, d, off, str){
+    var wm = /([A-Za-z]+)$/.exec(str.slice(0, off + 1));
+    var w = wm ? wm[1] : '';
+    if(ABBR_KEEP.test(w)) return m;
+    noteRemoved('markers');
+    return a;
+  });
+  t = t.replace(/\b([A-Za-z][a-z]{2,})(\d{1,2})(?=\s)/g, function(m, w){ noteRemoved('markers'); return w; });
+  return t;
+}
+function stripCites(text){
+  var t = stripMarkers(text);
+  t = t.replace(/\s*\(([^()]{1,200})\)/g, function(m, body){
+    if(isCitationBody(body)){ noteRemoved('parens', '(' + body + ')'); return ''; }
+    return m;
+  });
+  t = t.replace(/\s*\[(\d{1,3}(?:\s*[,\u2013\u2014\-]\s*\d{1,3})*)\]/g, function(m, body){ noteRemoved('parens', '[' + body + ']'); return ''; });
+  return t.replace(/\s+([.,;:!?])/g, '$1').replace(/\s{2,}/g, ' ').trim();
+}
+// the usual size of body text, so smaller lines near the bottom of a page can be spotted as footnotes
+function mainHeight(allLines){
+  var arr = [];
+  allLines.forEach(function(lines){ lines.forEach(function(l){ if(l.h) arr.push([l.h, l.t.length]); }); });
+  if(!arr.length) return 0;
+  arr.sort(function(a, b){ return a[0] - b[0]; });
+  var total = arr.reduce(function(s, x){ return s + x[1]; }, 0), acc = 0;
+  for(var i=0;i<arr.length;i++){ acc += arr[i][1]; if(acc >= total / 2) return arr[i][0]; }
+  return arr[arr.length - 1][0];
+}
+function renderCiteInfo(){
+  var det = $('#citeDetails');
+  det.hidden = !settings.cites;
+  if(!settings.cites) return;
+  var bits = [];
+  function pl(n, w){ return n + ' ' + w + (n === 1 ? '' : 's'); }
+  if(citeStats.parens) bits.push(pl(citeStats.parens, 'citation'));
+  if(citeStats.foot) bits.push(pl(citeStats.foot, 'footnote line'));
+  if(citeStats.markers) bits.push(pl(citeStats.markers, 'footnote number'));
+  $('#citeSummary').textContent = !pages.length ? 'Open a file to see what is left out.' :
+    (bits.length ? 'Left out ' + bits.join(', ') + '. Tap to see examples.' : 'Nothing to leave out in this file.');
+  var box = $('#citeList');
+  box.innerHTML = '';
+  citeStats.examples.forEach(function(s){
+    var d = document.createElement('div'); d.textContent = s; box.appendChild(d);
+  });
+}
+
 /* ---------- page building ---------- */
 function lineKey(t){ return t.toLowerCase().replace(/\d+/g,'#'); }
 
@@ -989,6 +1143,19 @@ function buildPage(lines){
   });
   if(!L.length) return { paras:[], flat:[] };
 
+  if(settings.cites && docMainH){
+    var ymin = Infinity, ymax = -Infinity;
+    L.forEach(function(l){ if(l.y < ymin) ymin = l.y; if(l.y > ymax) ymax = l.y; });
+    var cut = ymin + 0.45 * (ymax - ymin);
+    if(ymax > ymin){
+      L = L.filter(function(l){
+        if(l.h && l.h < docMainH * 0.92 && l.y <= cut){ noteRemoved('foot', 'footnote: ' + l.t); return false; }
+        return true;
+      });
+    }
+    if(!L.length) return { paras:[], flat:[] };
+  }
+
   var gaps = [];
   for(var i=1;i<L.length;i++){ var g = L[i-1].y - L[i].y; if(g > 0) gaps.push(g); }
   gaps.sort(function(a,b){ return a-b; });
@@ -1008,11 +1175,15 @@ function buildPage(lines){
     else { buf += ' ' + c.t; }
   }
   paraTexts.push(buf);
+  if(settings.cites) paraTexts = paraTexts.map(stripCites);
 
   var paras = [], flat = [];
   paraTexts.forEach(function(pt){
     var sents = [];
-    splitSentences(pt).forEach(function(s){ chunkLong(s).forEach(function(c){ sents.push(c); }); });
+    splitSentences(pt).forEach(function(s){
+      if(settings.cites && !/[A-Za-z0-9]/.test(s)) return;
+      chunkLong(s).forEach(function(c){ sents.push(c); });
+    });
     if(sents.length){ paras.push(sents); sents.forEach(function(s){ flat.push(s); }); }
   });
   return { paras:paras, flat:flat };
@@ -1020,6 +1191,8 @@ function buildPage(lines){
 
 function buildAll(){
   rep = findRepeated(fixed);
+  docMainH = mainHeight(fixed);
+  resetCiteStats();
   pages = fixed.map(buildPage);
 }
 
@@ -1092,37 +1265,59 @@ function showMessage(title, body){
   show('msg');
 }
 
+var curSpan = null, follow = true, progUntil = 0, viewPage = 0, pageEls = [], pageList = [];
+function esc(s){ return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+function headerBottom(){ var t = document.querySelector('.top'); return t ? t.getBoundingClientRect().bottom : 0; }
+function barTop(){ return el.bar.hidden ? window.innerHeight : el.bar.getBoundingClientRect().top; }
+function spanAt(p, k){ return el.reader.querySelector('.s[data-p="' + p + '"][data-k="' + k + '"]'); }
+function setFollow(v){ follow = v; $('#jumpBtn').hidden = v || el.reader.hidden; }
+
+// draws every page one after another, so you can scroll back to anything and tap any sentence
 function render(){
-  var pg = pages[pos.p];
-  el.reader.innerHTML = '';
-  if(!pg || !pg.flat.length){
-    var e = document.createElement('p');
-    e.className = 'empty-page';
-    e.textContent = 'No readable text on this page.';
-    el.reader.appendChild(e);
-    return;
-  }
-  var idx = 0;
-  pg.paras.forEach(function(sents){
-    var p = document.createElement('p');
-    sents.forEach(function(t){
-      var sp = document.createElement('span');
-      sp.className = 's';
-      sp.dataset.k = idx++;
-      sp.textContent = t;
-      p.appendChild(sp);
-      p.appendChild(document.createTextNode(' '));
+  var html = [];
+  pageList = [];
+  pages.forEach(function(pg, p){
+    if(!pg.flat.length) return;
+    pageList.push(p);
+    html.push('<section class="pg" id="pg' + p + '" data-p="' + p + '"><div class="pgmark" aria-hidden="true">Page ' + (p + 1) + '</div>');
+    var idx = 0;
+    pg.paras.forEach(function(sents){
+      html.push('<p>');
+      sents.forEach(function(t){
+        html.push('<span class="s" data-p="' + p + '" data-k="' + (idx++) + '">' + esc(t) + '</span> ');
+      });
+      html.push('</p>');
     });
-    el.reader.appendChild(p);
+    html.push('</section>');
   });
+  if(!html.length) html.push('<p class="empty-page">No readable text in this file.</p>');
+  el.reader.innerHTML = html.join('');
+  curSpan = null;
+  pageEls = pages.map(function(pg, p){ return document.getElementById('pg' + p); });
+}
+
+function scrollToCurrent(){
+  progUntil = Date.now() + 1500;
+  setFollow(true);
+  var cur = spanAt(pos.p, pos.k);
+  var first = pageList.length ? pageList[0] : 0;
+  if(!cur || (pos.p === first && pos.k === 0)){ window.scrollTo(0, 0); return; }
+  cur.scrollIntoView({ block:'center', behavior:'auto' });
+}
+function scrollToPage(p){
+  var s = pageEls[p];
+  if(!s) return;
+  progUntil = Date.now() + 1500;
+  s.scrollIntoView({ block:'start', behavior:'auto' });
 }
 
 var ICON_PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
 var ICON_PAUSE = '<svg viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
 
 function updateBar(){
-  $('#pageLabel').textContent = 'Page ' + (pos.p + 1) + ' of ' + pages.length;
-  $('#pageRange').value = pos.p + 1;
+  var shown = follow ? pos.p : viewPage;
+  $('#pageLabel').textContent = 'Page ' + (shown + 1) + ' of ' + pages.length;
+  $('#pageRange').value = shown + 1;
   var pb = $('#playBtn');
   pb.innerHTML = playing ? ICON_PAUSE : ICON_PLAY;
   pb.setAttribute('aria-label', playing ? 'Pause' : 'Play');
@@ -1132,16 +1327,19 @@ function updateBar(){
   if('mediaSession' in navigator){ try{ navigator.mediaSession.playbackState = playing ? 'playing' : 'paused'; }catch(e){} }
 }
 
+// scroll: false = just mark it, true = follow along only when it nears the edge, 'force' = always bring it to the middle
 function highlight(scroll){
-  var spans = el.reader.querySelectorAll('.s');
-  spans.forEach(function(sp){
-    var k = +sp.dataset.k;
-    sp.classList.toggle('on', k === pos.k);
-    sp.classList.toggle('done', k < pos.k);
-  });
-  var cur = spans[pos.k];
-  if(cur && scroll !== false){
-    cur.scrollIntoView({ block:'center', behavior: reduceMotion ? 'auto' : 'smooth' });
+  var cur = spanAt(pos.p, pos.k);
+  if(curSpan && curSpan !== cur) curSpan.classList.remove('on');
+  if(cur) cur.classList.add('on');
+  curSpan = cur;
+  if(scroll === 'force') setFollow(true);
+  if(cur && scroll && (scroll === 'force' || follow)){
+    var r = cur.getBoundingClientRect();
+    if(scroll === 'force' || r.top < headerBottom() + 36 || r.bottom > barTop() - 36){
+      progUntil = Date.now() + 1500;
+      cur.scrollIntoView({ block:'center', behavior: reduceMotion ? 'auto' : 'smooth' });
+    }
   }
   updateBar();
 }
@@ -1663,6 +1861,7 @@ function finishAll(){
 function play(){
   if(!pages.length) return;
   unlockAudio();
+  setFollow(true);
   if(!isNatural() && !('speechSynthesis' in window)){
     showMessage('Speech isn\u2019t available', 'This browser can\u2019t read text aloud.');
     return;
@@ -1694,12 +1893,11 @@ function pause(){
 function toggle(){ playing ? pause() : play(); }
 
 /* ---------- navigation ---------- */
-function goPage(p, k, fromLoop){
+function goPage(p, k, fromLoop, pageTop){
   pos.p = Math.max(0, Math.min(pages.length - 1, p));
   pos.k = k || 0;
-  render();
-  window.scrollTo(0, 0);
-  highlight(false);
+  if(pageTop){ highlight(false); setFollow(true); scrollToPage(pos.p); }
+  else highlight(fromLoop ? true : 'force');
   savePos();
   if(!fromLoop) afterJump();
 }
@@ -1715,7 +1913,7 @@ function stepSentence(dir){
   var pg = pages[pos.p];
   var k = pos.k + dir;
   if(pg && k >= 0 && k < pg.flat.length){
-    pos.k = k; savePos(); highlight(true);
+    pos.k = k; savePos(); highlight('force');
     afterJump();
     return;
   }
@@ -1827,9 +2025,14 @@ function loadMammoth(){
 
 function buildDocxPages(paras){
   var out = [], cur = { paras:[], flat:[] }, count = 0;
+  resetCiteStats();
   paras.forEach(function(pt){
     var sents = [];
-    splitSentences(pt).forEach(function(s){ chunkLong(s).forEach(function(c){ sents.push(c); }); });
+    if(settings.cites) pt = stripCites(pt);
+    splitSentences(pt).forEach(function(s){
+      if(settings.cites && !/[A-Za-z0-9]/.test(s)) return;
+      chunkLong(s).forEach(function(c){ sents.push(c); });
+    });
     if(!sents.length) return;
     if(count > 2500 && cur.flat.length){ out.push(cur); cur = { paras:[], flat:[] }; count = 0; }
     cur.paras.push(sents);
@@ -1857,6 +2060,7 @@ async function loadDocx(file){
     }).filter(Boolean);
     docType = 'docx';
     raw = []; fixed = []; overrides = {}; report = { syms:{}, total:0 };
+    docxParas = paras;
     pages = buildDocxPages(paras);
     var first = nextPageWithText(0);
     if(first === -1){
@@ -1875,11 +2079,12 @@ async function loadDocx(file){
     $('#docname').hidden = false;
     $('#brand').hidden = true;
     $('#pageRange').max = pages.length;
-    show('reader');
     render();
+    show('reader');
     highlight(false);
-    window.scrollTo(0, 0);
+    scrollToCurrent();
     refreshFixUI(true);
+    renderCiteInfo();
     if('mediaSession' in navigator && window.MediaMetadata){
       try{ navigator.mediaSession.metadata = new MediaMetadata({ title:docTitle, artist:'Lectern' }); }catch(e){}
     }
@@ -1943,11 +2148,12 @@ async function loadPdf(file){
     $('#docname').hidden = false;
     $('#brand').hidden = true;
     $('#pageRange').max = pages.length;
-    show('reader');
     render();
+    show('reader');
     highlight(false);
-    window.scrollTo(0, 0);
+    scrollToCurrent();
     refreshFixUI(true);
+    renderCiteInfo();
     if('mediaSession' in navigator && window.MediaMetadata){
       try{ navigator.mediaSession.metadata = new MediaMetadata({ title:docTitle, artist:'Lectern' }); }catch(e){}
     }
@@ -2049,7 +2255,7 @@ function applyOverrides(){
   if(n === -1) n = prevPageWithText(keepP);
   if(n === -1) return;
   pos = { p:n, k:0 };
-  render(); highlight(false);
+  render(); highlight(false); setFollow(true); scrollToPage(pos.p);
   refreshFixUI(false);
   renderFixList();
 }
@@ -2217,18 +2423,29 @@ $('#sizeRange').addEventListener('input', function(e){
   settings.size = +e.target.value; saveSettings();
   document.documentElement.style.setProperty('--fs', settings.size + 'px');
 });
-$('#skipChk').addEventListener('change', function(e){
-  settings.skip = e.target.checked; saveSettings();
-  if(!raw.length) return;
+function rebuildPages(){
+  if(!pages.length) return;
   var keepP = pos.p;
   stopLoop(); playing = false; releaseWake();
-  buildAll();
+  if(docType === 'docx') pages = buildDocxPages(docxParas);
+  else if(raw.length) buildAll();
+  else return;
   mem.clear(); doneKeys.clear(); invalidateQueue();
   var n = nextPageWithText(keepP);
   if(n === -1) n = prevPageWithText(keepP);
   if(n === -1) return;
   pos = { p:n, k:0 };
-  render(); highlight(false);
+  $('#pageRange').max = pages.length;
+  render(); highlight(false); setFollow(true); scrollToPage(pos.p);
+  renderCiteInfo();
+}
+$('#skipChk').addEventListener('change', function(e){
+  settings.skip = e.target.checked; saveSettings();
+  rebuildPages();
+});
+$('#citesChk').addEventListener('change', function(e){
+  settings.cites = e.target.checked; saveSettings();
+  rebuildPages();
 });
 $('#awakeChk').addEventListener('change', function(e){
   settings.awake = e.target.checked; saveSettings();
@@ -2276,8 +2493,121 @@ $('#dlBtn').addEventListener('click', function(){
 $('#scrim').addEventListener('click', closeSheets);
 $('#closeSheet').addEventListener('click', closeSheets);
 
+/* ---------- paper look: light and dark, with a faint grain ---------- */
+var PAPER_TEX = 0.95, PAPER_FIB = 0.05;
+function mulberry32(a){
+  return function(){
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    var t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+// a seamless tile: soft unevenness, fine grain, a few thin fibers and flecks
+function makeTile(dark, s, fibers){
+  var S = 480, c = document.createElement('canvas');
+  c.width = c.height = S;
+  var g = c.getContext && c.getContext('2d');
+  if(!g) return '';
+  var rnd = mulberry32(20261128), W = [-S, 0, S], i, k, q;
+  for(i=0;i<46;i++){
+    var x = rnd() * S, y = rnd() * S, r = 70 + rnd() * 110, light = rnd() < 0.5, a = (0.010 + rnd() * 0.014) * s * 2;
+    var col = light ? (dark ? '255,248,236' : '255,252,244') : (dark ? '0,0,0' : '120,95,70');
+    W.forEach(function(ox){ W.forEach(function(oy){
+      var gr = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+      gr.addColorStop(0, 'rgba(' + col + ',' + a + ')');
+      gr.addColorStop(1, 'rgba(' + col + ',0)');
+      g.fillStyle = gr; g.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
+    }); });
+  }
+  var gc = document.createElement('canvas');
+  gc.width = gc.height = S;
+  var gx = gc.getContext('2d'), im = gx.createImageData(S, S), d = im.data;
+  var gcol = dark ? [236, 228, 214] : [96, 74, 52];
+  for(var p=0;p<S*S;p++){
+    var v = rnd();
+    d[p * 4] = gcol[0]; d[p * 4 + 1] = gcol[1]; d[p * 4 + 2] = gcol[2];
+    d[p * 4 + 3] = Math.round(v * v * v * 0.22 * s * 255);
+  }
+  gx.putImageData(im, 0, 0);
+  g.drawImage(gc, 0, 0);
+  var n = Math.round(260 * fibers);
+  for(k=0;k<n;k++){
+    var x0 = rnd() * S, y0 = rnd() * S, ang = rnd() * Math.PI * 2, len = 14 + rnd() * rnd() * 90;
+    var bend = (rnd() - 0.5) * len * 0.5, w = 0.5 + rnd() * 0.7;
+    var lf = rnd() < (dark ? 0.8 : 0.35), al = Math.min(0.5, (0.05 + rnd() * 0.12) * s * 2.2);
+    var cl = lf ? (dark ? '240,232,218' : '255,252,246') : (dark ? '10,8,6' : '112,88,64');
+    var dx = Math.cos(ang), dy = Math.sin(ang), nx = -dy, ny = dx;
+    var x1 = x0 + dx * len, y1 = y0 + dy * len, cx = x0 + dx * len / 2 + nx * bend, cy = y0 + dy * len / 2 + ny * bend;
+    g.strokeStyle = 'rgba(' + cl + ',' + al + ')'; g.lineWidth = w; g.lineCap = 'round';
+    W.forEach(function(ox){ W.forEach(function(oy){
+      g.beginPath(); g.moveTo(x0 + ox, y0 + oy); g.quadraticCurveTo(cx + ox, cy + oy, x1 + ox, y1 + oy); g.stroke();
+    }); });
+  }
+  var m = Math.round(34 * fibers);
+  for(q=0;q<m;q++){
+    var fx = rnd() * S, fy = rnd() * S, fr = 0.5 + rnd() * 0.9, fa = Math.min(0.5, (0.12 + rnd() * 0.18) * s * 1.6);
+    g.fillStyle = 'rgba(' + (dark ? '240,230,212' : '110,84,58') + ',' + fa + ')';
+    W.forEach(function(ox){ W.forEach(function(oy){
+      g.beginPath(); g.arc(fx + ox, fy + oy, fr, 0, Math.PI * 2); g.fill();
+    }); });
+  }
+  return c.toDataURL('image/png');
+}
+
+var paperUrl = { light:'', dark:'' };
+function idle(fn){
+  if(window.requestIdleCallback) window.requestIdleCallback(fn, { timeout:2500 });
+  else setTimeout(fn, 300);
+}
+function getTile(dark){
+  var key = dark ? 'dark' : 'light';
+  if(!paperUrl[key]){
+    try{ paperUrl[key] = makeTile(dark, PAPER_TEX * (dark ? 0.8 : 1), PAPER_FIB); }catch(e){ paperUrl[key] = ''; }
+  }
+  return paperUrl[key];
+}
+function buildPaper(dark){
+  var root = document.documentElement;
+  if(settings.paper === false){ root.style.setProperty('--tex', 'none'); return; }
+  var url = getTile(dark);
+  root.style.setProperty('--tex', url ? 'url("' + url + '")' : 'none');
+}
+function effectiveDark(){
+  return settings.theme === 'dark' || (settings.theme !== 'light' && !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches));
+}
+function applyTheme(defer){
+  var dark = effectiveDark();
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  var m = document.querySelector('meta[name="theme-color"]');
+  if(!m){ m = document.createElement('meta'); m.setAttribute('name', 'theme-color'); document.head.appendChild(m); }
+  m.setAttribute('content', dark ? '#252322' : '#FBF7EE');
+  if(defer){
+    idle(function(){
+      buildPaper(dark);
+      if(settings.paper !== false) idle(function(){ getTile(!dark); });
+    });
+  } else {
+    buildPaper(dark);
+    if(settings.paper !== false) idle(function(){ getTile(!dark); });
+  }
+  var at = $('#tab_audio');
+  if(at && !at.hidden) drawEq();
+}
+$('#themeSel').addEventListener('change', function(e){
+  settings.theme = e.target.value; saveSettings(); applyTheme();
+});
+$('#paperChk').addEventListener('change', function(e){
+  settings.paper = e.target.checked; saveSettings(); applyTheme();
+});
+if(window.matchMedia){
+  var mq = window.matchMedia('(prefers-color-scheme: dark)');
+  var onMq = function(){ if(settings.theme === 'auto') applyTheme(); };
+  if(mq.addEventListener) mq.addEventListener('change', onMq); else if(mq.addListener) mq.addListener(onMq);
+}
+
 /* ---------- tabs and the Audio tab ---------- */
-var TABS = ['voice', 'audio', 'reading'];
+var TABS = ['voice', 'reading', 'audio'];
 function showTab(name){
   TABS.forEach(function(t){
     $('#tab_' + t).hidden = t !== name;
@@ -2312,6 +2642,19 @@ function eqMagDb(bands, f, fs){
   return total;
 }
 
+var eqActive = 0;
+function eqLayout(cv){
+  var dpr = window.devicePixelRatio || 1, w = cv.width, hh = cv.height;
+  var RANGE = 15, fmin = 40, fmax = 10000, padY = 8 * dpr;
+  return {
+    dpr:dpr, w:w, hh:hh, RANGE:RANGE,
+    X:function(f){ return Math.log(f / fmin) / Math.log(fmax / fmin) * w; },
+    invX:function(x){ return fmin * Math.pow(fmax / fmin, Math.max(0, Math.min(1, x / w))); },
+    Y:function(db){ return hh / 2 - db / RANGE * (hh / 2 - padY); },
+    pxPerDb:(hh / 2 - padY) / RANGE
+  };
+}
+
 function drawEq(){
   var cv = $('#eqCanvas');
   if(!cv || !cv.getContext) return;
@@ -2324,10 +2667,9 @@ function drawEq(){
   var cs = getComputedStyle(document.documentElement);
   var line = cs.getPropertyValue('--line').trim() || '#ccc';
   var accent = cs.getPropertyValue('--accent').trim() || '#1D5C7E';
+  var accentInk = cs.getPropertyValue('--accent-ink').trim() || '#fff';
   var muted = cs.getPropertyValue('--muted').trim() || '#666';
-  var RANGE = 15, fmin = 40, fmax = 10000;
-  function X(f){ return Math.log(f / fmin) / Math.log(fmax / fmin) * w; }
-  function Y(db){ return hh / 2 - db / RANGE * (hh / 2 - 8 * dpr); }
+  var L = eqLayout(cv), X = L.X, Y = L.Y, RANGE = L.RANGE, fmin = 40, fmax = 10000;
   g.clearRect(0, 0, w, hh);
   g.lineWidth = 1; g.strokeStyle = line; g.fillStyle = muted; g.font = (11 * dpr) + 'px sans-serif';
   [-12, -6, 0, 6, 12].forEach(function(db){
@@ -2347,12 +2689,93 @@ function drawEq(){
     if(px === 0) g.moveTo(px, y); else g.lineTo(px, y);
   }
   g.stroke();
-  g.fillStyle = accent;
-  settings.fx.bands.forEach(function(b){
+  settings.fx.bands.forEach(function(b, i){
     var x = X(b.f), y = Y(Math.max(-RANGE, Math.min(RANGE, eqMagDb(bands, b.f, 24000))));
-    g.beginPath(); g.arc(x, y, 4 * dpr, 0, Math.PI * 2); g.fill();
+    var on = i === eqActive;
+    if(on){ g.strokeStyle = accent; g.lineWidth = 2 * dpr; g.beginPath(); g.arc(x, y, 15 * dpr, 0, Math.PI * 2); g.stroke(); }
+    g.fillStyle = accent;
+    g.beginPath(); g.arc(x, y, (on ? 11 : 9) * dpr, 0, Math.PI * 2); g.fill();
+    g.fillStyle = accentInk; g.font = 'bold ' + (11 * dpr) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(String(i + 1), x, y + dpr * 0.5);
+    g.textAlign = 'start'; g.textBaseline = 'alphabetic';
   });
 }
+
+function eqReadout(){
+  var b = settings.fx.bands[eqActive];
+  $('#eqReadout').textContent = 'Dot ' + (eqActive + 1) + ' (' + BAND_NAMES[eqActive] + '): ' + fmtHz(b.f) + ', ' + fmtDb(b.g) + '. Double-tap a dot to reset it.';
+}
+function eqPointer(cv, e){
+  var r = cv.getBoundingClientRect();
+  var rw = r.width || cv.clientWidth || cv.width, rh = r.height || cv.clientHeight || cv.height;
+  return { x:(e.clientX - r.left) * cv.width / rw, y:(e.clientY - r.top) * cv.height / rh };
+}
+function eqNodes(L){
+  var bands = activeBands();
+  return settings.fx.bands.map(function(b){
+    return { x:L.X(b.f), y:L.Y(Math.max(-L.RANGE, Math.min(L.RANGE, eqMagDb(bands, b.f, 24000)))) };
+  });
+}
+var eqDrag = null, eqTap = { band:-1, t:0 };
+function eqMove(p){
+  var cv = $('#eqCanvas'), L = eqLayout(cv), d = eqDrag, dx = p.x - d.x0, dy = p.y - d.y0;
+  if(Math.sqrt(dx * dx + dy * dy) > 8 * L.dpr) d.moved = true;
+  var f, gdb;
+  if(d.absolute){
+    f = L.invX(p.x); gdb = (L.hh / 2 - p.y) / L.pxPerDb;
+  } else {
+    if(Math.abs(dx) > 8 * L.dpr) d.unlocked = true;      // sideways only after a deliberate move, so up and down stays clean
+    f = d.unlocked ? L.invX(L.X(d.f0) + dx) : d.f0;
+    gdb = d.g0 - dy / L.pxPerDb;
+  }
+  var b = settings.fx.bands[d.band];
+  b.f = Math.max(40, Math.min(10000, f));
+  b.g = Math.max(-12, Math.min(12, Math.round(gdb * 2) / 2));
+  renderBands();
+  fxEdited();
+  eqReadout();
+}
+(function(){
+  var cv = $('#eqCanvas');
+  cv.addEventListener('pointerdown', function(e){
+    e.preventDefault();
+    drawEq();
+    var L = eqLayout(cv), p = eqPointer(cv, e), nodes = eqNodes(L);
+    var best = 0, bd = 1e9;
+    nodes.forEach(function(n, i){
+      var dd = Math.sqrt((n.x - p.x) * (n.x - p.x) + (n.y - p.y) * (n.y - p.y));
+      if(dd < bd){ bd = dd; best = i; }
+    });
+    var near = bd <= 40 * L.dpr;
+    if(!near){
+      var bx = 1e9;
+      settings.fx.bands.forEach(function(b, i){ var dd = Math.abs(L.X(b.f) - p.x); if(dd < bx){ bx = dd; best = i; } });
+    }
+    eqActive = best;
+    var b = settings.fx.bands[best];
+    eqDrag = { id:e.pointerId, band:best, x0:p.x, y0:p.y, f0:b.f, g0:b.g, moved:false, unlocked:false, absolute:!near };
+    if(cv.setPointerCapture){ try{ cv.setPointerCapture(e.pointerId); }catch(err){} }
+    if(!near){ eqMove(p); } else { drawEq(); eqReadout(); }
+  });
+  cv.addEventListener('pointermove', function(e){
+    if(eqDrag && e.pointerId === eqDrag.id){ e.preventDefault(); eqMove(eqPointer(cv, e)); }
+  });
+  function end(e){
+    if(!eqDrag || e.pointerId !== eqDrag.id) return;
+    var d = eqDrag; eqDrag = null;
+    if(!d.moved && !d.absolute){
+      var now = Date.now();
+      if(eqTap.band === d.band && now - eqTap.t < 400){
+        settings.fx.bands[d.band].g = 0;
+        renderBands(); fxEdited(); eqReadout();
+        eqTap = { band:-1, t:0 };
+      } else { eqTap = { band:d.band, t:now }; }
+    } else { eqTap = { band:-1, t:0 }; }
+    renderBands();
+  }
+  cv.addEventListener('pointerup', end);
+  cv.addEventListener('pointercancel', end);
+})();
 
 function bandRow(label, id, min, max, step){
   var wrap = document.createElement('div'); wrap.className = 'field';
@@ -2406,6 +2829,7 @@ function renderAudioTab(){
   $('#pitchRange').value = settings.fx.pitch;
   renderBands();
   drawEq();
+  eqReadout();
   $('#fxNote').textContent = isFast()
     ? 'These are applied to each sentence as it is prepared, so a change is heard after a moment. Playback still continues with the screen locked.'
     : 'Phone voices only follow the pitch slider, and some voices ignore it. The equalizer works with the fast voices.';
@@ -2484,7 +2908,9 @@ el.reader.addEventListener('click', function(e){
   var sp = e.target.closest('.s');
   if(!sp) return;
   unlockAudio();
+  pos.p = +sp.dataset.p;
   pos.k = +sp.dataset.k;
+  setFollow(true);
   savePos();
   highlight(false);
   $('#notice').hidden = true;
@@ -2502,7 +2928,41 @@ $('#fwdBtn').addEventListener('click', function(){ unlockAudio(); stepSentence(1
 
 var pr = $('#pageRange');
 pr.addEventListener('input', function(){ $('#pageLabel').textContent = 'Page ' + pr.value + ' of ' + pages.length; });
-pr.addEventListener('change', function(){ goPage(+pr.value - 1, 0); });
+pr.addEventListener('change', function(){
+  var want = +pr.value - 1, n = nextPageWithText(want);
+  if(n === -1) n = prevPageWithText(want);
+  if(n === -1) return;
+  goPage(n, 0, false, true);
+});
+$('#jumpBtn').addEventListener('click', function(){ highlight('force'); });
+
+// when you scroll away from the sentence being read, stop following and offer a way back
+function pageInView(){
+  if(!pageList.length) return 0;
+  var y = headerBottom() + 24, lo = 0, hi = pageList.length - 1, ans = 0;
+  while(lo <= hi){
+    var mid = (lo + hi) >> 1, s = pageEls[pageList[mid]];
+    if(s && s.getBoundingClientRect().top <= y){ ans = mid; lo = mid + 1; } else { hi = mid - 1; }
+  }
+  return pageList[ans];
+}
+var scrollTick = false;
+window.addEventListener('scroll', function(){
+  if(scrollTick || el.reader.hidden) return;
+  scrollTick = true;
+  requestAnimationFrame(function(){
+    scrollTick = false;
+    if(el.reader.hidden) return;
+    var changed = false, vp = pageInView();
+    if(vp !== viewPage){ viewPage = vp; changed = true; }
+    if(Date.now() >= progUntil){
+      var vis = true;
+      if(curSpan){ var r = curSpan.getBoundingClientRect(); vis = r.bottom > headerBottom() && r.top < barTop(); }
+      if(vis !== follow){ setFollow(vis); changed = true; }
+    }
+    if(changed) updateBar();
+  });
+}, { passive:true });
 
 document.addEventListener('keydown', function(e){
   if(el.reader.hidden) return;
@@ -2520,9 +2980,14 @@ $('#speedVal').textContent = fmtSpeed(settings.speed);
 $('#speedBtn').textContent = fmtSpeed(settings.speed);
 $('#sizeRange').value = settings.size;
 $('#skipChk').checked = !!settings.skip;
+$('#citesChk').checked = !!settings.cites;
+$('#themeSel').value = settings.theme;
+$('#paperChk').checked = settings.paper !== false;
 $('#awakeChk').checked = !!settings.awake;
 $('#playBtn').innerHTML = ICON_PLAY;
+applyTheme(true);
 buildAudioUI();
+renderCiteInfo();
 renderSource();
 show('hero');
 if(isNatural()) ensureWorker();
