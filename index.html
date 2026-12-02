@@ -2540,12 +2540,8 @@ function refreshStatus(){
     if(ttsState === 'loading') s = naturalNote();
     else if(playing && busy){
       var waited = Math.round((Date.now() - busySince) / 1000);
-      s = 'Preparing the next sentence\u2026' + (waited >= 3 ? ' ' + waited + 's' : '');
+      if(waited >= 3) s = 'Preparing the next sentence\u2026 ' + waited + 's';
       if(!busyTimer) busyTimer = setInterval(function(){ if(!(playing && busy)){ clearInterval(busyTimer); busyTimer = null; return; } refreshStatus(); }, 1000);
-    }
-    else if(playing && ttsState === 'ready' && curChunk && nextChunk(curChunk)){
-      var n = readyAhead();
-      s = n + ' section' + (n === 1 ? '' : 's') + ' ready ahead';
     }
     $('#engineNote').textContent = naturalNote();
   } else {
