@@ -1821,7 +1821,8 @@ function joinPageBreaks(src){
   var END = /[.!?]["\u201d\u2019')\]]?$/;
   function isBody(l){
     if(rep.has(lineKey(l.t)) || /^(page\s*)?\d{1,4}$/i.test(l.t)) return false;
-    if(docMainH && l.h && l.h < docMainH * 0.92) return false;
+    // block quotes are set a little smaller than the body, so only clearly tiny text (notes) is skipped
+    if(docMainH && l.h && l.h < docMainH * 0.8) return false;
     return true;
   }
   for(var i = 0; i + 1 < out.length; i++){
@@ -3047,7 +3048,43 @@ $('#chapBtn').addEventListener('click', openChapters);
 $('#chapClose').addEventListener('click', function(){ $('#chapSheet').hidden = true; });
 $('#chapSheet').addEventListener('click', function(e){ if(e.target === $('#chapSheet')) $('#chapSheet').hidden = true; });
 
+/* ---------- reopen the last file ---------- */
+var LAST_CACHE = 'lectern-last', restoring = false;
+async function saveLast(file){
+  try{
+    if(!window.caches || !file || file.size > 120 * 1024 * 1024) return;
+    var c = await caches.open(LAST_CACHE);
+    var old = await c.keys();
+    for(var i=0;i<old.length;i++) await c.delete(old[i]);
+    await c.put('/last-file', new Response(file, { headers:{ 'x-name':encodeURIComponent(file.name || 'document'), 'x-type':file.type || '' } }));
+  }catch(e){}
+}
+async function forgetLast(){
+  try{ if(window.caches) await caches.delete(LAST_CACHE); }catch(e){}
+}
+async function restoreLast(){
+  try{
+    if(!window.caches) return;
+    var c = await caches.open(LAST_CACHE);
+    var r = await c.match('/last-file');
+    if(!r) return;
+    var blob = await r.blob();
+    var name = decodeURIComponent(r.headers.get('x-name') || 'document');
+    var f = new File([blob], name, { type:r.headers.get('x-type') || blob.type || '' });
+    restoring = true;
+    await loadFile(f);
+    if(el.reader.hidden) show('hero');   // could not reopen it: start on the usual screen, keep the file for next time
+  }catch(e){ show('hero'); }
+  finally{ restoring = false; }
+}
+
 async function loadFile(file){
+  if(!file) return;
+  await loadFileNow(file);
+  if(!restoring && !el.reader.hidden) saveLast(file);
+}
+
+async function loadFileNow(file){
   if(!file) return;
   var name = (file.name || '').toLowerCase();
   if(/\.docx$/.test(name) || file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return loadDocx(file);
@@ -4328,6 +4365,7 @@ buildAudioUI();
 renderCiteInfo();
 renderSource();
 show('hero');
+restoreLast();
 if(isNatural()) ensureWorker();
 
 })();
