@@ -108,6 +108,18 @@ button:focus-visible,input:focus-visible,select:focus-visible,.s:focus-visible{o
 
 .reader{max-width:36rem; margin:0 auto; padding:1.2rem 1.25rem 17rem; font-family:"Literata",Georgia,serif; font-size:var(--fs); line-height:1.75}
 .reader p{margin:0 0 1.1em}
+.reader p.hd{font-weight:600; line-height:1.3; margin:1.7em 0 .8em}
+.reader p.h1{font-size:1.35em; margin-top:.4em; padding-bottom:.45em; border-bottom:1px solid var(--line)}
+.reader p.h2{font-size:1.15em}
+.reader p.h3{font-size:1.02em; color:var(--muted)}
+.chapsheet{position:fixed; inset:0; z-index:30; background:rgba(0,0,0,.4); display:flex; align-items:flex-end; justify-content:center}
+.chapsheet[hidden]{display:none}
+.chapbox{width:100%; max-width:36rem; max-height:78vh; display:flex; flex-direction:column; background:var(--surface); border-radius:18px 18px 0 0; border:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom,0px)}
+.chaphead{display:flex; justify-content:space-between; align-items:center; padding:.9rem 1.1rem; border-bottom:1px solid var(--line)}
+.chaplist{overflow-y:auto; -webkit-overflow-scrolling:touch; padding:.3rem 0 .6rem}
+.chaplist button{display:block; width:100%; text-align:left; background:none; border:0; color:var(--ink); font:inherit; padding:.8rem 1.1rem; line-height:1.3}
+.chaplist button.sub{padding-left:2.1rem; font-size:.92em; color:var(--muted)}
+.chaplist button.cur{color:var(--accent); font-weight:600}
 .reader, .reader p, .hero, .sheet .in{overflow-wrap:break-word; overflow-wrap:anywhere}
 .s{cursor:pointer; border-radius:.25em; padding:.05em .12em; margin:0 -.12em; -webkit-box-decoration-break:clone; box-decoration-break:clone; transition:background-color .2s}
 .s.done{color:var(--muted)}
@@ -211,14 +223,22 @@ body,body::before,.top,.bar,.sheet,.sample,.speedpanel,.fixnote,.dlbanner{backgr
 <header class="top">
   <span class="brand" id="brand">Lectern</span>
   <span class="name" id="docname" hidden></span>
+  <button class="btn" id="chapBtn" type="button" hidden>Chapters</button>
   <button class="btn" id="openBtn" type="button">Open file</button>
 </header>
+
+<div class="chapsheet" id="chapSheet" hidden>
+  <div class="chapbox" role="dialog" aria-label="Chapters">
+    <div class="chaphead"><b>Chapters</b><button class="btn small" id="chapClose" type="button">Close</button></div>
+    <div class="chaplist" id="chapList"></div>
+  </div>
+</div>
 
 <div class="dlbanner" id="dlBanner" hidden>
   <div><span id="dlText"></span><progress id="dlBannerBar" max="100"></progress></div>
 </div>
 
-<input type="file" id="file" accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
+<input type="file" id="file" accept="application/pdf,.pdf,.docx,.epub,application/epub+zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
 
 <main id="main">
   <section class="hero" id="hero">
@@ -228,7 +248,7 @@ body,body::before,.top,.bar,.sheet,.sample,.speedpanel,.fixnote,.dlbanner{backgr
       <button class="btn primary" id="heroBtn" type="button">Choose a file</button>
       <button class="btn" id="heroVoice" type="button">Settings</button>
     </div>
-    <p class="hint">Works with PDF and Word (.docx) files. The fast natural voices load in a few seconds and keep playing when you leave Safari.</p>
+    <p class="hint">Works with PDF, Word (.docx) and e-book (.epub) files. The fast natural voices load in a few seconds and keep playing when you leave Safari.</p>
     <div class="sample" aria-hidden="true">
       <span class="done">The Lord is my shepherd; I shall not want.</span>
       <span class="on">He maketh me to lie down in green pastures: he leadeth me beside the still waters.</span>
@@ -1735,7 +1755,9 @@ function planChunks(p){
     var start = i, len = 0, parts = [], cum = [0];
     while(i < flat.length){
       var sp = speakable(flat[i]);
-      if(parts.length && len + sp.length + 1 > MAXC) break;
+      var isH = pg.hk && pg.hk[i];
+      if(isH && !/[.!?:;\u2026]["\u201d')\]]?$/.test(sp)) sp += '.';
+      if(parts.length && (len + sp.length + 1 > MAXC || isH || (pg.hk && pg.hk[i - 1]))) break;
       parts.push(sp);
       cum.push(cum[cum.length - 1] + sp.length + 8);
       len += sp.length + 1;
@@ -1815,8 +1837,9 @@ function render(){
     pageList.push(p);
     html.push('<section class="pg" id="pg' + p + '" data-p="' + p + '"><div class="pgmark" aria-hidden="true">Page ' + (p + 1) + '</div>');
     var idx = 0;
-    pg.paras.forEach(function(sents){
-      html.push('<p>');
+    pg.paras.forEach(function(sents, pi){
+      var hl = pg.hp && pg.hp[pi];
+      html.push(hl ? '<p class="hd h' + hl + '">' : '<p>');
       sents.forEach(function(t){
         html.push('<span class="s" data-p="' + p + '" data-k="' + (idx++) + '">' + esc(t) + '</span> ');
       });
@@ -2591,20 +2614,36 @@ function loadMammoth(){
   return mammothP;
 }
 
+var docChapters = [];
+var HM = '\u0001';
 function buildDocxPages(paras){
-  var out = [], cur = { paras:[], flat:[] }, count = 0;
+  var out = [], cur = { paras:[], flat:[], hk:{}, hp:{} }, count = 0;
+  docChapters = [];
   resetCiteStats();
   userStats = {};
   paras.forEach(function(pt){
-    var sents = [];
+    var sents = [], lvl = 0;
+    if(pt.charAt(0) === HM){ lvl = +pt.charAt(1) || 2; pt = pt.slice(2); }
     pt = applyUserFixes(pt, '');
-    if(settings.cites) pt = stripCites(pt);
-    splitSentences(pt).forEach(function(s){
-      if(settings.cites && !/[A-Za-z0-9]/.test(s)) return;
-      chunkLong(s).forEach(function(c){ sents.push(c); });
-    });
+    if(lvl){
+      pt = clean(pt);
+      if(!pt) return;
+      sents = [pt];
+    } else {
+      if(settings.cites) pt = stripCites(pt);
+      splitSentences(pt).forEach(function(s){
+        if(settings.cites && !/[A-Za-z0-9]/.test(s)) return;
+        chunkLong(s).forEach(function(c){ sents.push(c); });
+      });
+    }
     if(!sents.length) return;
-    if(count > 2500 && cur.flat.length){ out.push(cur); cur = { paras:[], flat:[] }; count = 0; }
+    var onlyHeads = cur.paras.length === Object.keys(cur.hp).length;
+    if(cur.flat.length && ((count > 2500) || (lvl && lvl <= 2 && !onlyHeads))){ out.push(cur); cur = { paras:[], flat:[], hk:{}, hp:{} }; count = 0; }
+    if(lvl){
+      cur.hk[cur.flat.length] = lvl;
+      cur.hp[cur.paras.length] = lvl;
+      if(lvl <= 3) docChapters.push({ title:pt, lvl:lvl, p:out.length, k:cur.flat.length });
+    }
     cur.paras.push(sents);
     sents.forEach(function(s){ cur.flat.push(s); count += s.length + 1; });
   });
@@ -2612,11 +2651,50 @@ function buildDocxPages(paras){
   return out;
 }
 
+async function finishTextDoc(file, paras, ext, title){
+  docType = 'docx';
+  docLang = detectLang(paras.map(function(t){ return t.charAt(0) === HM ? t.slice(2) : t; }).slice(0, 120));
+  raw = []; fixed = []; overrides = {}; report = { syms:{}, total:0 };
+  loadUserFix(file);
+  docxParas = paras;
+  pages = buildDocxPages(paras);
+  var first = nextPageWithText(0);
+  if(first === -1){
+    showMessage('No text found', 'This file doesn\u2019t seem to have any text to read.');
+    return;
+  }
+  docKey = 'lectern3:pos:' + file.name + ':' + file.size;
+  var saved = store.get(docKey, null);
+  pos = { p:first, k:0 };
+  if(saved && pages[saved.p] && pages[saved.p].flat.length){
+    pos.p = saved.p;
+    pos.k = Math.min(saved.k || 0, pages[saved.p].flat.length - 1);
+  }
+  docTitle = title || file.name.replace(ext, '');
+  $('#docname').textContent = docTitle;
+  $('#docname').hidden = false;
+  $('#brand').hidden = true;
+  $('#pageRange').max = pages.length;
+  render();
+  show('reader');
+  updateChapBtn();
+  highlight(false);
+  scrollToCurrent();
+  refreshFixUI(true);
+  renderCiteInfo();
+  suggestVoice();
+  if('mediaSession' in navigator && window.MediaMetadata){
+    try{ navigator.mediaSession.metadata = new MediaMetadata({ title:docTitle, artist:'Lectern' }); }catch(e){}
+  }
+  if(isNatural()) ensureWorker();
+  trimAudioCache();
+}
+
 async function loadDocx(file){
   stopLoop(); playing = false; releaseWake();
   mem.clear(); doneKeys.clear();
   $('#docname').hidden = true; $('#brand').hidden = false;
-  $('#notice').hidden = true;
+  $('#notice').hidden = true; $('#chapBtn').hidden = true;
   show('loading');
   setLoadProgress('Opening your Word document', 0.15);
   try{
@@ -2628,50 +2706,206 @@ async function loadDocx(file){
     var paras = String(res.value || '').split(/\n\s*\n/).map(function(t){
       return clean(t.replace(/\s*\n\s*/g, ' '));
     }).filter(Boolean);
-    docType = 'docx';
-    docLang = detectLang(paras.slice(0, 120));
-    raw = []; fixed = []; overrides = {}; report = { syms:{}, total:0 };
-    loadUserFix(file);
-    docxParas = paras;
-    pages = buildDocxPages(paras);
-    var first = nextPageWithText(0);
-    if(first === -1){
-      showMessage('No text found', 'This Word document doesn\u2019t seem to have any text to read.');
-      return;
-    }
-    docKey = 'lectern3:pos:' + file.name + ':' + file.size;
-    var saved = store.get(docKey, null);
-    pos = { p:first, k:0 };
-    if(saved && pages[saved.p] && pages[saved.p].flat.length){
-      pos.p = saved.p;
-      pos.k = Math.min(saved.k || 0, pages[saved.p].flat.length - 1);
-    }
-    docTitle = file.name.replace(/\.docx$/i, '');
-    $('#docname').textContent = docTitle;
-    $('#docname').hidden = false;
-    $('#brand').hidden = true;
-    $('#pageRange').max = pages.length;
-    render();
-    show('reader');
-    highlight(false);
-    scrollToCurrent();
-    refreshFixUI(true);
-    renderCiteInfo();
-    suggestVoice();
-    if('mediaSession' in navigator && window.MediaMetadata){
-      try{ navigator.mediaSession.metadata = new MediaMetadata({ title:docTitle, artist:'Lectern' }); }catch(e){}
-    }
-    if(isNatural()) ensureWorker();
-    trimAudioCache();
+    await finishTextDoc(file, paras, /\.docx$/i);
   }catch(err){
     showMessage('Couldn\u2019t open that file', 'Make sure it is a Word (.docx) file and try again.' + (err && err.message ? ' (' + String(err.message).slice(0, 90) + ')' : ''));
   }
 }
 
+/* ---------- e-books (.epub) ---------- */
+var JSZIP_URL = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
+var jszipP = null;
+function loadJSZip(){
+  if(window.JSZip) return Promise.resolve(window.JSZip);
+  if(jszipP) return jszipP;
+  jszipP = new Promise(function(res, rej){
+    var sc = document.createElement('script');
+    sc.src = JSZIP_URL; sc.crossOrigin = 'anonymous';
+    sc.onload = function(){ window.JSZip ? res(window.JSZip) : rej(new Error('the e-book reader did not start')); };
+    sc.onerror = function(){ jszipP = null; rej(new Error('could not load the e-book reader, check your connection')); };
+    document.head.appendChild(sc);
+  });
+  return jszipP;
+}
+
+function xmlDoc(str, type){
+  var d = new DOMParser().parseFromString(str, type || 'application/xml');
+  return d;
+}
+function epubPath(base, href){
+  href = String(href || '').split('#')[0];
+  try{ href = decodeURIComponent(href); }catch(e){}
+  var parts = (base + href).split('/'), out = [];
+  parts.forEach(function(p){ if(p === '..') out.pop(); else if(p !== '.' && p !== '') out.push(p); });
+  return out.join('/');
+}
+function attrNS(node, name){
+  return node.getAttribute(name) || node.getAttribute('epub:' + name) || '';
+}
+
+var BLOCK_SEL = 'p,h1,h2,h3,h4,h5,h6,li,blockquote,pre,dt,dd,figcaption,tr';
+function epubBlocks(doc){
+  var out = [];
+  var body = doc.getElementsByTagName('body')[0] || doc.documentElement;
+  try{
+    Array.prototype.slice.call(body.querySelectorAll('script,style,svg,img,[hidden]')).forEach(function(n){ n.parentNode && n.parentNode.removeChild(n); });
+    Array.prototype.slice.call(body.querySelectorAll('nav')).forEach(function(n){
+      if(/toc|landmarks|page-list/.test(attrNS(n, 'type') + ' ' + (n.getAttribute('role') || ''))) n.parentNode.removeChild(n);
+    });
+    Array.prototype.slice.call(body.querySelectorAll('a')).forEach(function(a){
+      if(/noteref/.test(attrNS(a, 'type')) || (a.parentNode && a.parentNode.localName === 'sup' && /^\s*[\[(]?[\d*\u2020\u2021]+[\])]?\s*$/.test(a.textContent))){ a.parentNode.removeChild(a); }
+    });
+  }catch(e){}
+  function text(n){ return clean(String(n.textContent || '').replace(/\s+/g, ' ')); }
+  function walk(n){
+    for(var c = n.firstElementChild; c; c = c.nextElementSibling){
+      var tag = (c.localName || '').toLowerCase();
+      if(/^h[1-6]$/.test(tag)){
+        var t = text(c); if(t) out.push({ t:t, h:Math.min(+tag.charAt(1), 3) });
+      } else if(c.matches && c.matches(BLOCK_SEL) && !c.querySelector('p,h1,h2,h3,h4,h5,h6,blockquote,li')){
+        var t2 = text(c); if(t2) out.push({ t:t2, h:0 });
+      } else if(c.firstElementChild){
+        walk(c);
+      } else {
+        var t3 = text(c); if(t3 && t3.length > 1) out.push({ t:t3, h:0 });
+      }
+    }
+  }
+  walk(body);
+  if(!out.length){ var all = text(body); if(all) out.push({ t:all, h:0 }); }
+  return out;
+}
+
+async function loadEpub(file){
+  stopLoop(); playing = false; releaseWake();
+  mem.clear(); doneKeys.clear();
+  $('#docname').hidden = true; $('#brand').hidden = false;
+  $('#notice').hidden = true; $('#chapBtn').hidden = true;
+  show('loading');
+  setLoadProgress('Opening your e-book', 0.1);
+  try{
+    var buf = await file.arrayBuffer();
+    setLoadProgress('Loading the e-book reader', 0.25);
+    var JSZ = await loadJSZip();
+    var zip = await JSZ.loadAsync(buf);
+    async function readText(path){ var f = zip.file(path); return f ? f.async('string') : null; }
+
+    var encStr = await readText('META-INF/encryption.xml');
+    if(encStr){
+      var enc = xmlDoc(encStr), algs = enc.getElementsByTagName('EncryptionMethod'), locked = false;
+      for(var a = 0; a < algs.length; a++){
+        var al = algs[a].getAttribute('Algorithm') || '';
+        if(al.indexOf('idpf.org/2008/embedding') === -1 && al.indexOf('ns.adobe.com/pdf/enc#RC') === -1){ locked = true; break; }
+      }
+      if(locked){
+        showMessage('This e-book is locked', 'It has copy protection (DRM), so Lectern can\u2019t read it. Books from Kindle, Apple Books and similar stores are usually locked. A DRM-free .epub, or one from a library or publisher that sells without DRM, will work.');
+        return;
+      }
+    }
+
+    var cont = await readText('META-INF/container.xml');
+    if(!cont) throw new Error('not an e-book file');
+    var rf = xmlDoc(cont).getElementsByTagName('rootfile')[0];
+    var opfPath = rf && rf.getAttribute('full-path');
+    if(!opfPath) throw new Error('no book index');
+    var opf = xmlDoc(await readText(opfPath));
+    var base = opfPath.indexOf('/') > -1 ? opfPath.slice(0, opfPath.lastIndexOf('/') + 1) : '';
+
+    var manifest = {};
+    Array.prototype.forEach.call(opf.getElementsByTagName('item'), function(it){
+      manifest[it.getAttribute('id')] = { href:it.getAttribute('href'), type:it.getAttribute('media-type') || '', props:it.getAttribute('properties') || '' };
+    });
+    var spine = [];
+    Array.prototype.forEach.call(opf.getElementsByTagName('itemref'), function(r){
+      var m = manifest[r.getAttribute('idref')];
+      if(m && r.getAttribute('linear') !== 'no' && /x?html|xml/.test(m.type) && !/\bnav\b/.test(m.props)) spine.push(m);
+    });
+    if(!spine.length) throw new Error('empty book');
+
+    var titleEl = opf.getElementsByTagName('dc:title')[0] || opf.getElementsByTagNameNS('http://purl.org/dc/elements/1.1/', 'title')[0];
+    var bookTitle = titleEl ? clean(titleEl.textContent) : '';
+
+    // table of contents labels, used when a chapter file has no heading of its own
+    var tocLabel = {};
+    try{
+      var navItem = null, ncxItem = null;
+      Object.keys(manifest).forEach(function(id){
+        var m = manifest[id];
+        if(/\bnav\b/.test(m.props)) navItem = m;
+        if(/ncx/.test(m.type)) ncxItem = m;
+      });
+      if(navItem){
+        var nd = xmlDoc(await readText(epubPath(base, navItem.href)) || '', 'application/xhtml+xml');
+        var navs = Array.prototype.slice.call(nd.getElementsByTagName('nav'));
+        var tn = navs.filter(function(n){ return /toc/.test(attrNS(n, 'type')); })[0] || navs[0];
+        if(tn) Array.prototype.forEach.call(tn.getElementsByTagName('a'), function(a){
+          var p = epubPath(base, a.getAttribute('href')); if(p && !tocLabel[p]) tocLabel[p] = clean(a.textContent);
+        });
+      } else if(ncxItem){
+        var xd = xmlDoc(await readText(epubPath(base, ncxItem.href)) || '');
+        Array.prototype.forEach.call(xd.getElementsByTagName('navPoint'), function(np){
+          var lab = np.getElementsByTagName('text')[0], ct = np.getElementsByTagName('content')[0];
+          if(lab && ct){ var p = epubPath(base, ct.getAttribute('src')); if(p && !tocLabel[p]) tocLabel[p] = clean(lab.textContent); }
+        });
+      }
+    }catch(e){}
+
+    var paras = [];
+    for(var i = 0; i < spine.length; i++){
+      setLoadProgress('Reading your e-book (' + (i + 1) + ' of ' + spine.length + ')', 0.3 + 0.65 * (i / spine.length));
+      var path = epubPath(base, spine[i].href);
+      var str = await readText(path);
+      if(!str) continue;
+      var d = xmlDoc(str, 'application/xhtml+xml');
+      if(d.getElementsByTagName('parsererror').length || !d.getElementsByTagName('body').length) d = xmlDoc(str, 'text/html');
+      var blocks = epubBlocks(d);
+      if(!blocks.length) continue;
+      var hasHead = blocks.some(function(b){ return b.h; });
+      var chars = blocks.reduce(function(n, b){ return n + b.t.length; }, 0);
+      if(!hasHead && tocLabel[path] && chars > 400) paras.push(HM + '1' + tocLabel[path]);
+      blocks.forEach(function(b){ paras.push(b.h ? HM + b.h + b.t : b.t); });
+    }
+    if(!paras.length){
+      showMessage('No text found', 'This e-book doesn\u2019t seem to have any text to read.');
+      return;
+    }
+    await finishTextDoc(file, paras, /\.epub$/i, bookTitle);
+  }catch(err){
+    showMessage('Couldn\u2019t open that file', 'Make sure it is an e-book (.epub) file and try again.' + (err && err.message ? ' (' + String(err.message).slice(0, 90) + ')' : ''));
+  }
+}
+
+/* ---------- chapter list ---------- */
+function updateChapBtn(){ $('#chapBtn').hidden = !(docType === 'docx' && docChapters.length > 1); }
+function openChapters(){
+  var list = $('#chapList'), minL = 9, curI = -1;
+  docChapters.forEach(function(c){ if(c.lvl < minL) minL = c.lvl; });
+  docChapters.forEach(function(c, i){ if(c.p < pos.p || (c.p === pos.p && c.k <= pos.k)) curI = i; });
+  list.innerHTML = '';
+  docChapters.forEach(function(c, i){
+    var b = document.createElement('button');
+    b.type = 'button'; b.textContent = c.title;
+    if(c.lvl > minL) b.className = 'sub';
+    if(i === curI) b.className += ' cur';
+    b.addEventListener('click', function(){
+      $('#chapSheet').hidden = true;
+      goPage(c.p, c.k, false, c.lvl <= 2);
+    });
+    list.appendChild(b);
+  });
+  $('#chapSheet').hidden = false;
+  var cur = list.querySelector('.cur');
+  if(cur) list.scrollTop = Math.max(0, cur.offsetTop - 80);
+}
+$('#chapBtn').addEventListener('click', openChapters);
+$('#chapClose').addEventListener('click', function(){ $('#chapSheet').hidden = true; });
+$('#chapSheet').addEventListener('click', function(e){ if(e.target === $('#chapSheet')) $('#chapSheet').hidden = true; });
+
 async function loadFile(file){
   if(!file) return;
   var name = (file.name || '').toLowerCase();
   if(/\.docx$/.test(name) || file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return loadDocx(file);
+  if(/\.epub$/.test(name) || file.type === 'application/epub+zip') return loadEpub(file);
   if(/\.doc$/.test(name)){
     stopLoop(); playing = false;
     showMessage('That is an older Word format', 'Open it in Word or Pages, save a copy as .docx, and open that one.');
@@ -2695,7 +2929,7 @@ async function loadPdf(file){
     raw = await extractAll(pdf);
     docLang = detectLang(raw.slice(0, 8).reduce(function(a, lines){ return a.concat(lines.map(function(l){ return l.t; })); }, []));
 
-    docType = 'pdf';
+    docType = 'pdf'; docChapters = []; updateChapBtn();
     docKey = 'lectern3:pos:' + file.name + ':' + file.size;
     overrides = store.get('lectern3:fix:' + file.name + ':' + file.size, {});
     loadUserFix(file);
@@ -2748,7 +2982,7 @@ async function loadPdf(file){
 function fixSummaryText(){
   var mine = userFix.rules.length + Object.keys(userFix.words).length;
   var mineTxt = mine ? ' You added ' + mine + ' correction' + (mine === 1 ? '' : 's') + '.' : '';
-  if(docType === 'docx') return 'Word files are not checked automatically.' + mineTxt;
+  if(docType === 'docx') return 'Word and e-book files are not checked automatically.' + mineTxt;
   var syms = Object.keys(report.syms);
   if(!raw.length) return 'Open a PDF to see what was checked.';
   if(!syms.length) return 'No broken characters found in this PDF.' + mineTxt;
@@ -2787,7 +3021,7 @@ function renderFixList(){
   if(!syms.length){
     var p = document.createElement('p');
     p.className = 'hint';
-    p.textContent = docType === 'docx' ? 'Word files are not checked automatically.' : 'No broken characters were found in this PDF.';
+    p.textContent = docType === 'docx' ? 'Word and e-book files are not checked automatically.' : 'No broken characters were found in this PDF.';
     box.appendChild(p);
     return;
   }
