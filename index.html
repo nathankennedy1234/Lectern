@@ -109,8 +109,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,.s:focus-visible{o
 .reader{max-width:36rem; margin:0 auto; padding:1.2rem 1.25rem 17rem; font-family:"Literata",Georgia,serif; font-size:var(--fs); line-height:1.75}
 .reader p{margin:0 0 1.1em}
 .reader p.hd{font-weight:600; line-height:1.3; margin:1.7em 0 .8em}
-.reader p.h1{font-size:1.35em; margin-top:.4em}
-.reader p.h2{font-size:1.15em}
+.reader p.h1{font-size:1.45em; margin-top:.4em}
+.reader p.h2{font-size:1.25em}
 .reader p.h3{font-size:1.02em; color:var(--muted)}
 .chapsheet{position:fixed; inset:0; z-index:30; background:rgba(0,0,0,.4); display:flex; align-items:flex-end; justify-content:center}
 .chapsheet[hidden]{display:none}
@@ -1180,8 +1180,10 @@ function toLines(items){
     var h = Math.abs(it.transform[3]) || it.height || 10;
     if(!cur || Math.abs(y - cur.y) > h * 0.5){
       if(cur) lines.push(cur);
-      cur = { t:'', y:y, x0:x, x1:x, h:h };
+      cur = { t:'', y:y, x0:x, x1:x, h:h, f:'' };
     }
+    var tl = it.str.trim().length;
+    if(tl > (cur.bn || 0)){ cur.bn = tl; cur.bh = h; cur.bf = it.fontName || ''; }
     cur.t += it.str;
     cur.x0 = Math.min(cur.x0, x);
     cur.x1 = Math.max(cur.x1, x + (it.width || 0));
@@ -1189,7 +1191,13 @@ function toLines(items){
   }
   if(cur) lines.push(cur);
   var out = [];
-  lines.forEach(function(l){ l.t = clean(l.t); if(l.t) out.push(l); });
+  lines.forEach(function(l){
+    l.t = clean(l.t);
+    // a big first letter (drop cap) should not decide the size or font of the whole line
+    if(l.bh){ l.h = l.bh; l.f = l.bf; }
+    delete l.bn; delete l.bh; delete l.bf;
+    if(l.t) out.push(l);
+  });
   return out;
 }
 
@@ -1540,7 +1548,7 @@ function speakable(t){
 
 /* ---------- skipping citations and footnotes ---------- */
 var citeStats = { parens:0, markers:0, foot:0, examples:[] };
-var docMainH = 0, docxParas = [];
+var docMainH = 0, docMainF = '', docxParas = [];
 function resetCiteStats(){ citeStats = { parens:0, markers:0, foot:0, examples:[] }; }
 function noteRemoved(kind, text){
   citeStats[kind]++;
@@ -1649,6 +1657,15 @@ function renderCiteInfo(){
 }
 
 /* ---------- page building ---------- */
+function mainFont(allLines){
+  var tally = {}, best = '', bn = 0;
+  allLines.forEach(function(lines){ lines.forEach(function(l){
+    if(!l.f) return;
+    tally[l.f] = (tally[l.f] || 0) + l.t.length;
+    if(tally[l.f] > bn){ bn = tally[l.f]; best = l.f; }
+  }); });
+  return best;
+}
 function lineKey(t){ return t.toLowerCase().replace(/\d+/g,'#'); }
 
 function findRepeated(rawPages){
@@ -1665,6 +1682,61 @@ function findRepeated(rawPages){
   var s = new Set();
   cnt.forEach(function(c, k){ if(c >= need) s.add(k); });
   return s;
+}
+
+/* ---------- finding headings in a PDF ---------- */
+var HEAD_WORDS = /^(chapter|part|book|section|introduction|conclusion|preface|foreword|prologue|epilogue|afterword|appendix|acknowledg(e)?ments?|contents|table of contents|bibliography|references|index|abstract|summary|overview|notes|glossary|about the author|dedication|capítulo|parte|introducción|conclusión|prefacio|epílogo|apéndice|bibliografía)\b/i;
+function markHeadings(L, med, maxW){
+  var main = docMainH || 0;
+  for(var i=0;i<L.length;i++){
+    var l = L[i], t = l.t;
+    l.hd = 0;
+    if(t.length < 3 || t.length > 90) continue;
+    if(/^(page\s*)?\d{1,4}$/i.test(t)) continue;
+    if(/[.,;]["\u201d')\]]?$/.test(t) && !/^\d+(\.\d+)*\.?\s/.test(t)) continue;
+    if(!/^[A-Z0-9\u00C0-\u00DD"\u201c(\[]/.test(t)) continue;
+    if(t.split(/\s+/).length > 14) continue;
+    var before = i > 0 ? L[i-1].y - l.y : Infinity;
+    var after = i + 1 < L.length ? l.y - L[i+1].y : Infinity;
+    var gapB = i === 0 ? 0 : (before >= med * 1.35 ? 1 : 0);
+    var gapA = i + 1 >= L.length ? 0 : (after >= med * 1.35 ? 1 : 0);
+    var ratio = main ? l.h / main : 1;
+    if(ratio < 0.95) continue;
+    var kw0 = HEAD_WORDS.test(t);
+    if(ratio < 1.12){
+      // body-sized text: the first line of a paragraph or an intro ending in a colon is not a title
+      if(!kw0 && /[:\-\u2010\u2011]$/.test(t)) continue;
+      if(t.split(/\s+/).length > 9) continue;
+      if(maxW && (l.x1 - l.x0) > maxW * 0.85 && t.length > 50) continue;
+    }
+    var score = 0;
+    var alone = (gapB && gapA) || (i === 0 && gapA);
+    if(alone) score += 1;
+    if(ratio >= 1.12) score += 3;
+    if(ratio >= 1.3) score += 1;
+    if(alone && docMainF && l.f && l.f !== docMainF) score += 2;
+    var kw = HEAD_WORDS.test(t);
+    if(kw) score += 2;
+    if(/[A-Z]/.test(t) && !/[a-z]/.test(t) && t.replace(/[^A-Za-z]/g, '').length >= 4) score += 1;
+    if(/^\d+(\.\d+)*\.?\s+[A-Z]/.test(t) && t.length < 70) score += 1;
+    // body-sized, unbolded text needs to look like a title as well as stand alone
+    if(score >= 3){
+      l.hd = (ratio >= 1.3 || /^(chapter|part|book|capítulo|parte)\b/i.test(t)) ? 1 : 2;
+    }
+  }
+}
+
+function collectChapters(){
+  docChapters = [];
+  pages.forEach(function(pg, p){
+    if(!pg.hk) return;
+    Object.keys(pg.hk).forEach(function(k){
+      var lvl = pg.hk[k];
+      var title = pg.flat[+k];
+      if(lvl <= 3 && title) docChapters.push({ title:title, lvl:lvl, p:p, k:+k });
+    });
+  });
+  updateChapBtn();
 }
 
 function buildPage(lines){
@@ -1696,37 +1768,73 @@ function buildPage(lines){
   var maxW = 0;
   L.forEach(function(l){ maxW = Math.max(maxW, l.x1 - l.x0); });
 
-  var paraTexts = [], buf = L[0].t;
+  markHeadings(L, med, maxW);
+  var paraTexts = [], buf = L[0].t, bufH = L[0].hd || 0, headOf = [];
   for(var j=1;j<L.length;j++){
     var p = L[j-1], c = L[j];
     var gap = p.y - c.y;
+    if(p.hd || c.hd){
+      if(p.hd && c.hd && p.hd === c.hd && gap > 0 && gap < Math.max(p.h, c.h) * 1.7){ buf += ' ' + c.t; continue; }
+      paraTexts.push(buf); headOf.push(bufH); buf = c.t; bufH = c.hd || 0; continue;
+    }
     var prevEnds = /[.!?:"\u201d')\]]$/.test(p.t);
     var shortPrev = (p.x1 - p.x0) < maxW * 0.6;
     var brk = gap > med * 1.5 || gap < 0 || (shortPrev && prevEnds) || (!prevEnds && p.t.length < 70 && gap > med * 1.2);
-    if(brk){ paraTexts.push(buf); buf = c.t; }
+    if(brk){ paraTexts.push(buf); headOf.push(bufH); buf = c.t; }
     else if(/[a-z]-$/.test(buf) && /^[a-z]/.test(c.t)){ buf = buf.slice(0, -1) + c.t; }
     else { buf += ' ' + c.t; }
   }
-  paraTexts.push(buf);
-  if(settings.cites) paraTexts = paraTexts.map(stripCites);
+  paraTexts.push(buf); headOf.push(bufH);
+  if(settings.cites) paraTexts = paraTexts.map(function(t, i){ return headOf[i] ? t : stripCites(t); });
 
-  var paras = [], flat = [];
-  paraTexts.forEach(function(pt){
+  var paras = [], flat = [], hk = {}, hp = {};
+  paraTexts.forEach(function(pt, pti){
     var sents = [];
+    if(headOf[pti]){
+      pt = clean(pt).replace(/([A-Za-z\u00C0-\u024F\u2019\u201d)])\d{1,3}$/, '$1');
+      if(pt){ hk[flat.length] = headOf[pti]; hp[paras.length] = headOf[pti]; paras.push([pt]); flat.push(pt); }
+      return;
+    }
     splitSentences(pt).forEach(function(s){
       if(settings.cites && !/[A-Za-z0-9]/.test(s)) return;
       chunkLong(s).forEach(function(c){ sents.push(c); });
     });
     if(sents.length){ paras.push(sents); sents.forEach(function(s){ flat.push(s); }); }
   });
-  return { paras:paras, flat:flat };
+  return { paras:paras, flat:flat, hk:hk, hp:hp };
 }
 
 function buildAll(){
   rep = findRepeated(fixed);
   docMainH = mainHeight(fixed);
+  docMainF = mainFont(fixed);
   resetCiteStats();
-  pages = fixed.map(buildPage);
+  pages = joinPageBreaks(fixed).map(buildPage);
+  collectChapters();
+}
+
+// A word split across two pages ("as-" at the bottom, "pects" at the top) is put back together.
+function joinPageBreaks(src){
+  var out = src.slice(), joined = 0;
+  function isBody(l){
+    if(rep.has(lineKey(l.t)) || /^(page\s*)?\d{1,4}$/i.test(l.t)) return false;
+    if(docMainH && l.h && l.h < docMainH * 0.92) return false;
+    return true;
+  }
+  for(var i = 0; i + 1 < out.length; i++){
+    var a = out[i], b = out[i + 1], ai = -1, bi = -1, j;
+    for(j = a.length - 1; j >= 0; j--){ if(isBody(a[j])){ ai = j; break; } }
+    for(j = 0; j < b.length; j++){ if(isBody(b[j])){ bi = j; break; } }
+    if(ai < 0 || bi < 0) continue;
+    if(!/[A-Za-z\u00C0-\u024F]-$/.test(a[ai].t)) continue;
+    var m = /^([a-z\u00DF-\u00FF]+[^\s]*)\s*([\s\S]*)$/.exec(b[bi].t);
+    if(!m) continue;
+    var la = a.slice(), lb = b.slice();
+    la[ai] = Object.assign({}, a[ai], { t:a[ai].t.slice(0, -1) + m[1] });
+    if(m[2]) lb[bi] = Object.assign({}, b[bi], { t:m[2] }); else lb.splice(bi, 1);
+    out[i] = la; out[i + 1] = lb; joined++;
+  }
+  return out;
 }
 
 function nextPageWithText(from){
@@ -2874,7 +2982,7 @@ async function loadEpub(file){
 }
 
 /* ---------- chapter list ---------- */
-function updateChapBtn(){ $('#chapBtn').hidden = !(docType === 'docx' && docChapters.length > 1); }
+function updateChapBtn(){ $('#chapBtn').hidden = !(docChapters.length > 1 && pages.length > 0); }
 function openChapters(){
   var list = $('#chapList'), minL = 9, curI = -1;
   docChapters.forEach(function(c){ if(c.lvl < minL) minL = c.lvl; });
@@ -2887,7 +2995,7 @@ function openChapters(){
     if(i === curI) b.className += ' cur';
     b.addEventListener('click', function(){
       $('#chapSheet').hidden = true;
-      goPage(c.p, c.k, false, c.lvl <= 2);
+      goPage(c.p, c.k, false, c.lvl <= 2 && c.k === 0);
     });
     list.appendChild(b);
   });
