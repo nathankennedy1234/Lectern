@@ -3049,28 +3049,70 @@ $('#chapClose').addEventListener('click', function(){ $('#chapSheet').hidden = t
 $('#chapSheet').addEventListener('click', function(e){ if(e.target === $('#chapSheet')) $('#chapSheet').hidden = true; });
 
 /* ---------- reopen the last file ---------- */
+// The file is kept in two places on the phone, in case one of them is not available or gets cleared.
 var LAST_CACHE = 'lectern-last', restoring = false;
+function lastDb(){
+  return new Promise(function(res){
+    try{
+      var q = indexedDB.open('lectern-last', 1);
+      q.onupgradeneeded = function(){ q.result.createObjectStore('f'); };
+      q.onsuccess = function(){ res(q.result); };
+      q.onerror = function(){ res(null); };
+      q.onblocked = function(){ res(null); };
+    }catch(e){ res(null); }
+  });
+}
+function lastTimeout(p, ms){
+  return Promise.race([p, new Promise(function(r){ setTimeout(function(){ r(null); }, ms); })]);
+}
 async function saveLast(file){
+  if(!file || file.size > 120 * 1024 * 1024) return;
+  var meta = { name:file.name || 'document', type:file.type || '' };
   try{
-    if(!window.caches || !file || file.size > 120 * 1024 * 1024) return;
-    var c = await caches.open(LAST_CACHE);
-    var old = await c.keys();
-    for(var i=0;i<old.length;i++) await c.delete(old[i]);
-    await c.put('/last-file', new Response(file, { headers:{ 'x-name':encodeURIComponent(file.name || 'document'), 'x-type':file.type || '' } }));
+    if(window.caches){
+      var c = await caches.open(LAST_CACHE);
+      var old = await c.keys();
+      for(var i=0;i<old.length;i++) await c.delete(old[i]);
+      await c.put('/last-file', new Response(file, { headers:{ 'x-name':encodeURIComponent(meta.name), 'x-type':meta.type } }));
+    }
+  }catch(e){}
+  try{
+    var db = await lastTimeout(lastDb(), 3000);
+    if(db){
+      var tx = db.transaction('f', 'readwrite');
+      tx.objectStore('f').put({ blob:file.slice(0, file.size, meta.type), name:meta.name, type:meta.type }, 'last');
+    }
   }catch(e){}
 }
-async function forgetLast(){
-  try{ if(window.caches) await caches.delete(LAST_CACHE); }catch(e){}
+async function readLast(){
+  try{
+    if(window.caches){
+      var c = await caches.open(LAST_CACHE);
+      var r = await c.match('/last-file');
+      if(r){
+        var blob = await r.blob();
+        if(blob && blob.size) return { blob:blob, name:decodeURIComponent(r.headers.get('x-name') || 'document'), type:r.headers.get('x-type') || blob.type || '' };
+      }
+    }
+  }catch(e){}
+  try{
+    var db = await lastTimeout(lastDb(), 3000);
+    if(db){
+      var rec = await lastTimeout(new Promise(function(res){
+        var q = db.transaction('f').objectStore('f').get('last');
+        q.onsuccess = function(){ res(q.result || null); };
+        q.onerror = function(){ res(null); };
+      }), 3000);
+      if(rec && rec.blob && rec.blob.size) return rec;
+    }
+  }catch(e){}
+  return null;
 }
 async function restoreLast(){
   try{
-    if(!window.caches) return;
-    var c = await caches.open(LAST_CACHE);
-    var r = await c.match('/last-file');
-    if(!r) return;
-    var blob = await r.blob();
-    var name = decodeURIComponent(r.headers.get('x-name') || 'document');
-    var f = new File([blob], name, { type:r.headers.get('x-type') || blob.type || '' });
+    var rec = await readLast();
+    if(!rec) return;
+    var f = new File([rec.blob], rec.name, { type:rec.type || rec.blob.type || '' });
     restoring = true;
     await loadFile(f);
     if(el.reader.hidden) show('hero');   // could not reopen it: start on the usual screen, keep the file for next time
