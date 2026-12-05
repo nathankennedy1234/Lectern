@@ -1769,6 +1769,7 @@ function buildPage(lines){
   L.forEach(function(l){ maxW = Math.max(maxW, l.x1 - l.x0); });
 
   markHeadings(L, med, maxW);
+  var contPrev = !!L[0].cont;
   var paraTexts = [], buf = L[0].t, bufH = L[0].hd || 0, headOf = [];
   for(var j=1;j<L.length;j++){
     var p = L[j-1], c = L[j];
@@ -1801,7 +1802,7 @@ function buildPage(lines){
     });
     if(sents.length){ paras.push(sents); sents.forEach(function(s){ flat.push(s); }); }
   });
-  return { paras:paras, flat:flat, hk:hk, hp:hp };
+  return { paras:paras, flat:flat, hk:hk, hp:hp, contPrev:contPrev };
 }
 
 function buildAll(){
@@ -1813,9 +1814,11 @@ function buildAll(){
   collectChapters();
 }
 
-// A word split across two pages ("as-" at the bottom, "pects" at the top) is put back together.
+// Text that runs on across a page break is put back together: a split word ("as-" then "pects")
+// and a sentence that stops at the bottom of one page and finishes at the top of the next.
 function joinPageBreaks(src){
-  var out = src.slice(), joined = 0;
+  var out = src.slice();
+  var END = /[.!?]["\u201d\u2019')\]]?$/;
   function isBody(l){
     if(rep.has(lineKey(l.t)) || /^(page\s*)?\d{1,4}$/i.test(l.t)) return false;
     if(docMainH && l.h && l.h < docMainH * 0.92) return false;
@@ -1826,13 +1829,40 @@ function joinPageBreaks(src){
     for(j = a.length - 1; j >= 0; j--){ if(isBody(a[j])){ ai = j; break; } }
     for(j = 0; j < b.length; j++){ if(isBody(b[j])){ bi = j; break; } }
     if(ai < 0 || bi < 0) continue;
-    if(!/[A-Za-z\u00C0-\u024F]-$/.test(a[ai].t)) continue;
-    var m = /^([a-z\u00DF-\u00FF]+[^\s]*)\s*([\s\S]*)$/.exec(b[bi].t);
-    if(!m) continue;
-    var la = a.slice(), lb = b.slice();
-    la[ai] = Object.assign({}, a[ai], { t:a[ai].t.slice(0, -1) + m[1] });
-    if(m[2]) lb[bi] = Object.assign({}, b[bi], { t:m[2] }); else lb.splice(bi, 1);
-    out[i] = la; out[i + 1] = lb; joined++;
+    var at = a[ai].t;
+    if(END.test(at) || a[ai].hd) continue;
+    if(!/^[a-z\u00DF-\u00FF]/.test(b[bi].t)) continue;
+    // take lines from the next page up to the end of the sentence
+    var bj = -1;
+    for(j = bi; j < b.length && j < bi + 14; j++){
+      if(!isBody(b[j])) break;
+      if(END.test(b[j].t)){ bj = j; break; }
+    }
+    if(bj < 0) bj = bi;                                  // no end in sight: just the first line
+    var text = at, k;
+    for(k = bi; k <= bj; k++){
+      var piece = b[k].t;
+      if(/[A-Za-z\u00C0-\u024F]-$/.test(text) && k === bi) text = text.slice(0, -1) + piece;
+      else text = text + ' ' + piece;
+    }
+    var la = a.slice(), lb = b.slice(0, bi).concat(b.slice(bj + 1));
+    la[ai] = Object.assign({}, a[ai], { t:text });
+    // does the paragraph carry on past the part we moved up? then keep it flowing on the next page
+    var nx = b[bj + 1];
+    if(nx){
+      var gp = [], mw = 0;
+      for(k = 1; k < b.length; k++){ var gg = b[k - 1].y - b[k].y; if(gg > 0) gp.push(gg); }
+      gp.sort(function(x, y){ return x - y; });
+      var mg = gp.length ? gp[Math.floor(gp.length / 2)] : 12;
+      b.forEach(function(l){ mw = Math.max(mw, l.x1 - l.x0); });
+      var pl = b[bj], gap = pl.y - nx.y;
+      var newPara = gap > mg * 1.5 || gap < 0 || (pl.x1 - pl.x0) < mw * 0.6;
+      if(!newPara){
+        var at2 = lb.indexOf(nx);
+        if(at2 > -1) lb[at2] = Object.assign({}, nx, { cont:true });
+      }
+    }
+    out[i] = la; out[i + 1] = lb;
   }
   return out;
 }
@@ -1941,9 +1971,19 @@ function render(){
   pages.forEach(function(pg, p){
     if(!pg.flat.length) return;
     pageList.push(p);
+    var idx = 0, from = 0;
+    if(pg.contPrev && pg.paras.length && html.length > 2 && html[html.length - 1] === '</section>' && html[html.length - 2] === '</p>'){
+      // this page carries on the sentence the last page stopped in: keep it in the same paragraph
+      html.pop(); html.pop();
+      pg.paras[0].forEach(function(t){
+        html.push('<span class="s" data-p="' + p + '" data-k="' + (idx++) + '">' + esc(t) + '</span> ');
+      });
+      html.push('</p>', '</section>');
+      from = 1;
+    }
     html.push('<section class="pg" id="pg' + p + '" data-p="' + p + '">');
-    var idx = 0;
     pg.paras.forEach(function(sents, pi){
+      if(pi < from) return;
       var hl = pg.hp && pg.hp[pi];
       html.push(hl ? '<p class="hd h' + hl + '">' : '<p>');
       sents.forEach(function(t){
